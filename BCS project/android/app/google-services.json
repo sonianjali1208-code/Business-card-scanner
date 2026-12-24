@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1097248409640",
+    "project_id": "business-card-scanner-8802d",
+    "storage_bucket": "business-card-scanner-8802d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1097248409640:android:fe04a52b5dd7588b144d1d",
+        "android_client_info": {
+          "package_name": "in.co.opennetwork.businesscardscanner"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBx3kshVpqlKhjrIg_65MM6lgOpOoyI7Zg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

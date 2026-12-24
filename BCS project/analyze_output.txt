@@ -1,0 +1,5 @@
+Analyzing business_card_scanner...                              
+
+  error - The name 'MyContactsScreen' isn't a class. Try correcting the name to match an existing class - lib\features\home\home_screen.dart:93:53 - creation_with_non_type
+
+1 issue found. (ran in 5.6s)
