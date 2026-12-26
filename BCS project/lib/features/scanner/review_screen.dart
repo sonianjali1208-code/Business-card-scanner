@@ -27,6 +27,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
   late final TextEditingController companyController;
   late final TextEditingController designationController;
   late final TextEditingController phoneController;
+  late final TextEditingController secondaryNameController;
+  late final TextEditingController secondaryDesignationController;
+  late final TextEditingController secondaryPhoneController;
   late final TextEditingController emailController;
   late final TextEditingController websiteController;
   late final TextEditingController addressController;
@@ -44,6 +47,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
 
     phoneController = TextEditingController(text: widget.card.phone);
+    secondaryNameController = TextEditingController();
+    secondaryDesignationController = TextEditingController();
+    secondaryPhoneController = TextEditingController();
 
     emailController = TextEditingController(text: widget.card.email);
 
@@ -58,6 +64,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     companyController.dispose();
     designationController.dispose();
     phoneController.dispose();
+    secondaryNameController.dispose();
+    secondaryDesignationController.dispose();
+    secondaryPhoneController.dispose();
     emailController.dispose();
     websiteController.dispose();
     addressController.dispose();
@@ -70,6 +79,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
   bool busy = false;
   ContactModel? pending;
   bool wantConnect = false;
+  int priorityPerson = 1;
 
   void notify(String message) {
     if (!mounted) return;
@@ -97,6 +107,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
           company: companyController.text.trim(),
           designation: designationController.text.trim(),
           phone: phoneController.text.trim(),
+          secondaryName: secondaryNameController.text.trim(),
+          secondaryDesignation: secondaryDesignationController.text.trim(),
+          secondaryPhone: secondaryPhoneController.text.trim(),
+          priorityPerson: priorityPerson,
           email: emailController.text.trim(),
           website: websiteController.text.trim(),
           address: addressController.text.trim(),
@@ -105,6 +119,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
         );
     if (item.name.isEmpty || (item.phone.isEmpty && item.email.isEmpty)) {
       notify('Enter a name and a phone number or email.');
+      return;
+    }
+    if (item.secondaryPhone.isNotEmpty && item.secondaryName.isEmpty) {
+      notify("Enter the second person's name for their phone number.");
       return;
     }
     if (item.email.isNotEmpty &&
@@ -118,6 +136,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
             digits.length > 15 ||
             !RegExp(r'^\+?[\d ().-]+$').hasMatch(item.phone))) {
       notify('Check the phone number.');
+      return;
+    }
+    final secondaryDigits = item.secondaryPhone.replaceAll(RegExp(r'\D'), '');
+    if (item.secondaryPhone.isNotEmpty &&
+        (secondaryDigits.length < 7 ||
+            secondaryDigits.length > 15 ||
+            !RegExp(r'^\+?[\d ().-]+$').hasMatch(item.secondaryPhone))) {
+      notify("Check the second person's phone number.");
+      return;
+    }
+    if (item.priorityPerson == 2 && !item.hasSecondaryPerson) {
+      notify('Add the optional second person before prioritizing them.');
       return;
     }
     setState(() {
@@ -139,6 +169,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   (item.phone.isNotEmpty &&
                       service.normalizePhone(c.phone) ==
                           service.normalizePhone(item.phone)) ||
+                  (item.secondaryPhone.isNotEmpty &&
+                      (service.normalizePhone(c.phone) ==
+                              service.normalizePhone(item.secondaryPhone) ||
+                          service.normalizePhone(c.secondaryPhone) ==
+                              service.normalizePhone(item.secondaryPhone))) ||
                   (item.email.isNotEmpty &&
                       c.email.toLowerCase() == item.email.toLowerCase()),
             ) ||
@@ -166,8 +201,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
           );
           if (proceed != true || !mounted || !sameUser()) return;
         }
-        final deviceId = await service.saveToDevice(item);
-        item = item.copyWith(deviceContactId: deviceId);
+      }
+      if (item.deviceContactId.isEmpty ||
+          (item.hasSecondaryPerson && item.secondaryDeviceContactId.isEmpty)) {
+        final ids = await service.saveToDevice(item);
+        item = item.copyWith(
+          deviceContactId: ids.primaryId,
+          secondaryDeviceContactId: ids.secondaryId,
+        );
         pending = item;
       }
       if (!sameUser()) {
@@ -185,11 +226,22 @@ class _ReviewScreenState extends State<ReviewScreen> {
           shape: const RoundedRectangleBorder(
             borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
           ),
-          builder: (_) => ConnectSheet(contact: item.copyWith(id: id)),
+          builder: (_) =>
+              ConnectSheet(contact: item.copyWith(id: id).priorityContact),
         );
       } else {
         notify('Saved to phone and My Contacts.');
       }
+    } on PartialDeviceContactSaveException catch (error) {
+      pending = item.copyWith(
+        deviceContactId: error.primaryId,
+        secondaryDeviceContactId: error.secondaryId,
+      );
+      notify(
+        error.primaryId.isNotEmpty
+            ? 'One person was saved on your phone. Tap Retry app save to finish the second person and My Contacts.'
+            : 'Could not save the phone contacts. Please retry.',
+      );
     } catch (error) {
       notify(
         completed
@@ -276,13 +328,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     ),
                   ),
 
-                  const SizedBox(height: 8),
-
-                  const Text(
-                    'Review and correct the extracted details.',
-                    style: TextStyle(color: AppColors.textSecondary),
-                  ),
-
                   const SizedBox(height: 22),
 
                   // Glass Form
@@ -300,26 +345,70 @@ class _ReviewScreenState extends State<ReviewScreen> {
                           icon: Icons.person_outline,
                           controller: nameController,
                         ),
-
                         buildField(
-                          label: 'Company',
-                          icon: Icons.business_outlined,
-                          controller: companyController,
+                          label: 'Contact Number',
+                          icon: Icons.phone_outlined,
+                          controller: phoneController,
+                          keyboardType: TextInputType.phone,
                         ),
-
                         buildField(
                           label: 'Designation',
                           icon: Icons.work_outline,
                           controller: designationController,
                         ),
-
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 18),
+                          child: TextField(
+                            controller: secondaryNameController,
+                            readOnly: busy || pending != null,
+                            textCapitalization: TextCapitalization.words,
+                            onChanged: (_) {
+                              if (secondaryNameController.text.trim().isEmpty) {
+                                priorityPerson = 1;
+                              }
+                              setState(() {});
+                            },
+                            decoration: const InputDecoration(
+                              labelText: 'Full Name (optional)',
+                              prefixIcon: Icon(Icons.person_add_alt_1_outlined),
+                            ),
+                          ),
+                        ),
+                        if (secondaryNameController.text.trim().isNotEmpty)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: ChoiceChip(
+                              label: Text(
+                                priorityPerson == 2
+                                    ? 'Priority'
+                                    : 'Set priority',
+                              ),
+                              selected: priorityPerson == 2,
+                              onSelected: busy || pending != null
+                                  ? null
+                                  : (_) => setState(
+                                      () => priorityPerson = priorityPerson == 2
+                                          ? 1
+                                          : 2,
+                                    ),
+                            ),
+                          ),
                         buildField(
-                          label: 'Phone Number',
+                          label: 'Contact Number',
                           icon: Icons.phone_outlined,
-                          controller: phoneController,
+                          controller: secondaryPhoneController,
                           keyboardType: TextInputType.phone,
                         ),
-
+                        buildField(
+                          label: 'Designation',
+                          icon: Icons.work_outline,
+                          controller: secondaryDesignationController,
+                        ),
+                        buildField(
+                          label: 'Company',
+                          icon: Icons.business_outlined,
+                          controller: companyController,
+                        ),
                         buildField(
                           label: 'Email Address',
                           icon: Icons.email_outlined,
@@ -374,32 +463,38 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       child: const Text('Retry app save'),
                     ),
                   ] else ...[
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.accent,
-                          side: const BorderSide(color: AppColors.accent),
-                          minimumSize: const Size(0, 52),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.accent,
+                              side: const BorderSide(color: AppColors.accent),
+                              minimumSize: const Size(0, 52),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                            ),
+                            onPressed: () => save(false),
+                            child: const Text('Save', maxLines: 1),
+                          ),
                         ),
-                        onPressed: () => save(false),
-                        icon: const Icon(Icons.person_add_outlined),
-                        label: const Text('Save'),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          foregroundColor: const Color(0xFF0C203B),
-                          minimumSize: const Size(0, 52),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.accent,
+                              foregroundColor: const Color(0xFF0C203B),
+                              minimumSize: const Size(0, 52),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                            ),
+                            onPressed: () => save(true),
+                            child: const Text('Save & Connect', maxLines: 1),
+                          ),
                         ),
-                        onPressed: () => save(true),
-                        icon: const Icon(Icons.chat_outlined),
-                        label: const Text('Save & Connect'),
-                      ),
+                      ],
                     ),
                   ],
                   const SizedBox(height: 25),
