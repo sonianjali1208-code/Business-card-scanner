@@ -28,6 +28,11 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'Business Card Scanner',
       theme: AppTheme.darkTheme,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: const TextScaler.linear(0.828)),
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: const AppStart(),
     );
   }
