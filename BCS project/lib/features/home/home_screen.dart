@@ -11,7 +11,6 @@ import '../scanner/review_screen.dart';
 
 import '../contacts/my_contacts_screen.dart';
 
-
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 

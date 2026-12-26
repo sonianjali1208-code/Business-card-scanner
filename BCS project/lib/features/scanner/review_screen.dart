@@ -12,7 +12,6 @@ import '../contacts/contacts_database.dart';
 import '../contacts/connect_sheet.dart';
 import 'card_model.dart';
 
-
 class ReviewScreen extends StatefulWidget {
   final CardModel card;
   final String imagePath;
@@ -231,8 +230,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
       ),
     );
   }
-
-
 
   @override
   Widget build(BuildContext context) {
