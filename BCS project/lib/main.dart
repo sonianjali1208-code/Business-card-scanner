@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -12,9 +13,7 @@ import 'features/home/home_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   runApp(const MyApp());
 }
@@ -50,8 +49,7 @@ class _AppStartState extends State<AppStart> {
 
   late final Timer timer;
 
-  final authStream =
-      FirebaseAuth.instance.authStateChanges();
+  final authStream = FirebaseAuth.instance.authStateChanges();
 
   @override
   void initState() {
@@ -91,8 +89,7 @@ class _AppStartState extends State<AppStart> {
           );
         }
 
-        if (snapshot.connectionState ==
-            ConnectionState.waiting) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
           return const SplashScreen();
         }
 
