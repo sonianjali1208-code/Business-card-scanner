@@ -32,18 +32,17 @@ class ContactService {
       properties: {ContactProperty.phone, ContactProperty.email},
     );
 
-    final phone = normalizePhone(contact.phone);
+    final phones = {
+      normalizePhone(contact.phone),
+      normalizePhone(contact.secondaryPhone),
+    }..remove('');
     final email = contact.email.trim().toLowerCase();
 
     for (final existing in contacts) {
-      if (phone.isNotEmpty) {
-        final phoneExists = existing.phones.any(
-          (item) => normalizePhone(item.number) == phone,
-        );
-
-        if (phoneExists) {
-          return true;
-        }
+      if (existing.phones.any(
+        (item) => phones.contains(normalizePhone(item.number)),
+      )) {
+        return true;
       }
 
       if (email.isNotEmpty) {
@@ -60,41 +59,87 @@ class ContactService {
     return false;
   }
 
-  // Save to original phone contacts
-  Future<String> saveToDevice(ContactModel contact) async {
-    final newContact = Contact(
-      name: Name(first: contact.name.trim()),
+  // Each person on a card becomes an independent entry in the phone Contacts app.
+  Future<DeviceContactIds> saveToDevice(ContactModel contact) async {
+    var primaryId = contact.deviceContactId;
+    var secondaryId = contact.secondaryDeviceContactId;
 
-      phones: [
-        if (contact.phone.trim().isNotEmpty)
-          Phone(number: contact.phone.trim()),
-      ],
-
-      emails: [
-        if (contact.email.trim().isNotEmpty)
-          Email(address: contact.email.trim()),
-      ],
-
-      organizations: [
-        if (contact.company.trim().isNotEmpty ||
-            contact.designation.trim().isNotEmpty)
-          Organization(
-            name: contact.company.trim(),
-            jobTitle: contact.designation.trim(),
+    try {
+      if (primaryId.isEmpty) {
+        primaryId = await FlutterContacts.create(
+          _toDeviceContact(
+            name: contact.name,
+            designation: contact.designation,
+            phone: contact.phone,
+            company: contact.company,
+            email: contact.email,
+            website: contact.website,
+            address: contact.address,
           ),
-      ],
+        );
+      }
+      if (contact.hasSecondaryPerson && secondaryId.isEmpty) {
+        secondaryId = await FlutterContacts.create(
+          _toDeviceContact(
+            name: contact.secondaryName,
+            designation: contact.secondaryDesignation,
+            phone: contact.secondaryPhone,
+            company: contact.company,
+            // The email/address printed on the card may belong to the company or
+            // first person, so we keep those shared card fields on the primary.
+          ),
+        );
+      }
+      return DeviceContactIds(primaryId: primaryId, secondaryId: secondaryId);
+    } catch (error) {
+      throw PartialDeviceContactSaveException(
+        primaryId: primaryId,
+        secondaryId: secondaryId,
+        cause: error,
+      );
+    }
+  }
 
-      websites: [
-        if (contact.website.trim().isNotEmpty)
-          Website(url: contact.website.trim()),
+  Contact _toDeviceContact({
+    required String name,
+    required String designation,
+    required String phone,
+    required String company,
+    String email = '',
+    String website = '',
+    String address = '',
+  }) {
+    return Contact(
+      name: Name(first: name.trim()),
+      phones: [if (phone.trim().isNotEmpty) Phone(number: phone.trim())],
+      emails: [if (email.trim().isNotEmpty) Email(address: email.trim())],
+      organizations: [
+        if (company.trim().isNotEmpty || designation.trim().isNotEmpty)
+          Organization(name: company.trim(), jobTitle: designation.trim()),
       ],
-
+      websites: [if (website.trim().isNotEmpty) Website(url: website.trim())],
       addresses: [
-        if (contact.address.trim().isNotEmpty)
-          Address(street: contact.address.trim()),
+        if (address.trim().isNotEmpty) Address(street: address.trim()),
       ],
     );
-
-    return FlutterContacts.create(newContact);
   }
+}
+
+class DeviceContactIds {
+  const DeviceContactIds({required this.primaryId, required this.secondaryId});
+
+  final String primaryId;
+  final String secondaryId;
+}
+
+class PartialDeviceContactSaveException implements Exception {
+  const PartialDeviceContactSaveException({
+    required this.primaryId,
+    required this.secondaryId,
+    required this.cause,
+  });
+
+  final String primaryId;
+  final String secondaryId;
+  final Object cause;
 }

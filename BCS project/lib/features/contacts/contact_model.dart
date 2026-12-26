@@ -2,10 +2,15 @@ class ContactModel {
   final int? id;
   final String userId;
   final String deviceContactId;
+  final String secondaryDeviceContactId;
   final String name;
   final String company;
   final String designation;
   final String phone;
+  final String secondaryName;
+  final String secondaryDesignation;
+  final String secondaryPhone;
+  final int priorityPerson;
   final String email;
   final String website;
   final String address;
@@ -20,10 +25,15 @@ class ContactModel {
     this.id,
     required this.userId,
     this.deviceContactId = '',
+    this.secondaryDeviceContactId = '',
     required this.name,
     this.company = '',
     this.designation = '',
     this.phone = '',
+    this.secondaryName = '',
+    this.secondaryDesignation = '',
+    this.secondaryPhone = '',
+    this.priorityPerson = 1,
     this.email = '',
     this.website = '',
     this.address = '',
@@ -35,15 +45,42 @@ class ContactModel {
     required this.updatedAt,
   });
 
+  bool get hasSecondaryPerson => secondaryName.trim().isNotEmpty;
+
+  String get priorityName =>
+      priorityPerson == 2 && hasSecondaryPerson ? secondaryName : name;
+
+  String get priorityDesignation => priorityPerson == 2 && hasSecondaryPerson
+      ? secondaryDesignation
+      : designation;
+
+  String get priorityPhone =>
+      priorityPerson == 2 && hasSecondaryPerson ? secondaryPhone : phone;
+
+  ContactModel get priorityContact {
+    if (priorityPerson != 2 || !hasSecondaryPerson) return this;
+    return copyWith(
+      name: secondaryName,
+      designation: secondaryDesignation,
+      phone: secondaryPhone,
+      deviceContactId: secondaryDeviceContactId,
+    );
+  }
+
   Map<String, dynamic> toMap() {
     return {
       if (id != null) 'id': id,
       'userId': userId,
       'deviceContactId': deviceContactId,
+      'secondaryDeviceContactId': secondaryDeviceContactId,
       'name': name,
       'company': company,
       'designation': designation,
       'phone': phone,
+      'secondaryName': secondaryName,
+      'secondaryDesignation': secondaryDesignation,
+      'secondaryPhone': secondaryPhone,
+      'priorityPerson': priorityPerson,
       'email': email,
       'website': website,
       'address': address,
@@ -60,30 +97,41 @@ class ContactModel {
     return ContactModel(
       id: map['id'] as int?,
       userId: map['userId'] as String,
-      deviceContactId: map['deviceContactId'] ?? '',
-      name: map['name'] ?? '',
-      company: map['company'] ?? '',
-      designation: map['designation'] ?? '',
-      phone: map['phone'] ?? '',
-      email: map['email'] ?? '',
-      website: map['website'] ?? '',
-      address: map['address'] ?? '',
-      category: map['category'] ?? 'Other',
-      notes: map['notes'] ?? '',
+      deviceContactId: map['deviceContactId']?.toString() ?? '',
+      secondaryDeviceContactId:
+          map['secondaryDeviceContactId']?.toString() ?? '',
+      name: map['name']?.toString() ?? '',
+      company: map['company']?.toString() ?? '',
+      designation: map['designation']?.toString() ?? '',
+      phone: map['phone']?.toString() ?? '',
+      secondaryName: map['secondaryName']?.toString() ?? '',
+      secondaryDesignation: map['secondaryDesignation']?.toString() ?? '',
+      secondaryPhone: map['secondaryPhone']?.toString() ?? '',
+      priorityPerson: (map['priorityPerson'] as int?) ?? 1,
+      email: map['email']?.toString() ?? '',
+      website: map['website']?.toString() ?? '',
+      address: map['address']?.toString() ?? '',
+      category: map['category']?.toString() ?? 'Other',
+      notes: map['notes']?.toString() ?? '',
       isFavourite: map['isFavourite'] == 1,
-      connectionStatus: map['connectionStatus'] ?? 'saved',
-      createdAt: map['createdAt'] as String,
-      updatedAt: map['updatedAt'] as String,
+      connectionStatus: map['connectionStatus']?.toString() ?? 'saved',
+      createdAt: map['createdAt']?.toString() ?? '',
+      updatedAt: map['updatedAt']?.toString() ?? '',
     );
   }
 
   ContactModel copyWith({
     int? id,
     String? deviceContactId,
+    String? secondaryDeviceContactId,
     String? name,
     String? company,
     String? designation,
     String? phone,
+    String? secondaryName,
+    String? secondaryDesignation,
+    String? secondaryPhone,
+    int? priorityPerson,
     String? email,
     String? website,
     String? address,
@@ -97,10 +145,16 @@ class ContactModel {
       id: id ?? this.id,
       userId: userId,
       deviceContactId: deviceContactId ?? this.deviceContactId,
+      secondaryDeviceContactId:
+          secondaryDeviceContactId ?? this.secondaryDeviceContactId,
       name: name ?? this.name,
       company: company ?? this.company,
       designation: designation ?? this.designation,
       phone: phone ?? this.phone,
+      secondaryName: secondaryName ?? this.secondaryName,
+      secondaryDesignation: secondaryDesignation ?? this.secondaryDesignation,
+      secondaryPhone: secondaryPhone ?? this.secondaryPhone,
+      priorityPerson: priorityPerson ?? this.priorityPerson,
       email: email ?? this.email,
       website: website ?? this.website,
       address: address ?? this.address,

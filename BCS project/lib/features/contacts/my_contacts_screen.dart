@@ -135,36 +135,87 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
     final company = TextEditingController(text: contact.company);
     final designation = TextEditingController(text: contact.designation);
     final phone = TextEditingController(text: contact.phone);
+    final secondaryName = TextEditingController(text: contact.secondaryName);
+    final secondaryDesignation = TextEditingController(
+      text: contact.secondaryDesignation,
+    );
+    final secondaryPhone = TextEditingController(text: contact.secondaryPhone);
     final email = TextEditingController(text: contact.email);
     final website = TextEditingController(text: contact.website);
     final address = TextEditingController(text: contact.address);
     final category = TextEditingController(text: contact.category);
     final notes = TextEditingController(text: contact.notes);
+    var priorityPerson = contact.priorityPerson;
 
     final save = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Edit Contact'),
-        content: SizedBox(
-          width: 440,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _editField(name, 'Full Name'),
-                _editField(company, 'Company'),
-                _editField(designation, 'Designation'),
-                _editField(phone, 'Phone', keyboardType: TextInputType.phone),
-                _editField(
-                  email,
-                  'Email',
-                  keyboardType: TextInputType.emailAddress,
-                ),
-                _editField(website, 'Website'),
-                _editField(address, 'Address', maxLines: 3),
-                _editField(category, 'Category'),
-                _editField(notes, 'Notes', maxLines: 3),
-              ],
+        content: StatefulBuilder(
+          builder: (dialogContext, setDialogState) => SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _editField(name, 'Full Name'),
+                  _editField(company, 'Company'),
+                  _editField(designation, 'Designation'),
+                  _editField(phone, 'Phone', keyboardType: TextInputType.phone),
+                  const SizedBox(height: 4),
+                  const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Second person (optional)'),
+                  ),
+                  _editField(
+                    secondaryName,
+                    'Second Full Name',
+                    onChanged: () => setDialogState(() {}),
+                  ),
+                  _editField(secondaryDesignation, 'Second Designation'),
+                  _editField(
+                    secondaryPhone,
+                    'Second Phone',
+                    keyboardType: TextInputType.phone,
+                  ),
+                  if (secondaryName.text.trim().isNotEmpty) ...[
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Prioritize for connection'),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: Text(
+                            name.text.trim().isEmpty
+                                ? 'Person 1'
+                                : name.text.trim(),
+                          ),
+                          selected: priorityPerson == 1,
+                          onSelected: (_) =>
+                              setDialogState(() => priorityPerson = 1),
+                        ),
+                        ChoiceChip(
+                          label: Text(secondaryName.text.trim()),
+                          selected: priorityPerson == 2,
+                          onSelected: (_) =>
+                              setDialogState(() => priorityPerson = 2),
+                        ),
+                      ],
+                    ),
+                  ],
+                  _editField(
+                    email,
+                    'Email',
+                    keyboardType: TextInputType.emailAddress,
+                  ),
+                  _editField(website, 'Website'),
+                  _editField(address, 'Address', maxLines: 3),
+                  _editField(category, 'Category'),
+                  _editField(notes, 'Notes', maxLines: 3),
+                ],
+              ),
             ),
           ),
         ),
@@ -184,6 +235,20 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                 );
                 return;
               }
+              if (secondaryPhone.text.trim().isNotEmpty &&
+                  secondaryName.text.trim().isEmpty) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Enter the second person name for this phone.',
+                    ),
+                  ),
+                );
+                return;
+              }
+              if (priorityPerson == 2 && secondaryName.text.trim().isEmpty) {
+                priorityPerson = 1;
+              }
               Navigator.pop(dialogContext, true);
             },
             child: const Text('Save changes'),
@@ -200,6 +265,10 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
             company: company.text.trim(),
             designation: designation.text.trim(),
             phone: phone.text.trim(),
+            secondaryName: secondaryName.text.trim(),
+            secondaryDesignation: secondaryDesignation.text.trim(),
+            secondaryPhone: secondaryPhone.text.trim(),
+            priorityPerson: priorityPerson,
             email: email.text.trim(),
             website: website.text.trim(),
             address: address.text.trim(),
@@ -221,6 +290,9 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
       company,
       designation,
       phone,
+      secondaryName,
+      secondaryDesignation,
+      secondaryPhone,
       email,
       website,
       address,
@@ -236,12 +308,14 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
     String label, {
     TextInputType? keyboardType,
     int maxLines = 1,
+    VoidCallback? onChanged,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextField(
         controller: controller,
         keyboardType: keyboardType,
+        onChanged: onChanged == null ? null : (_) => onChanged(),
         maxLines: maxLines,
         decoration: InputDecoration(labelText: label),
       ),
@@ -261,7 +335,8 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
 
   void _showDetails(ContactModel contact) {
     final sender = FirebaseAuth.instance.currentUser?.displayName ?? '';
-    final message = _connectionService.createMessage(contact, sender);
+    final priorityContact = contact.priorityContact;
+    final message = _connectionService.createMessage(priorityContact, sender);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -293,9 +368,9 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                     radius: 28,
                     backgroundColor: AppColors.accent,
                     child: Text(
-                      contact.name.trim().isEmpty
+                      priorityContact.name.trim().isEmpty
                           ? '?'
-                          : contact.name.trim()[0].toUpperCase(),
+                          : priorityContact.name.trim()[0].toUpperCase(),
                       style: const TextStyle(
                         color: Color(0xFF0C203B),
                         fontSize: 22,
@@ -309,7 +384,7 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          contact.name,
+                          priorityContact.name,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 21,
@@ -317,10 +392,10 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                           ),
                         ),
                         if (contact.company.isNotEmpty ||
-                            contact.designation.isNotEmpty)
+                            priorityContact.designation.isNotEmpty)
                           Text(
                             [
-                              contact.designation,
+                              priorityContact.designation,
                               contact.company,
                             ].where((value) => value.isNotEmpty).join(' • '),
                             style: const TextStyle(
@@ -346,7 +421,19 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                 ],
               ),
               const SizedBox(height: 20),
-              _detailLine(Icons.phone_outlined, contact.phone),
+              if (contact.hasSecondaryPerson) ...[
+                _detailLine(
+                  Icons.person_outline,
+                  'Person 1: ${contact.name}${contact.designation.isEmpty ? '' : ' • ${contact.designation}'}',
+                ),
+                _detailLine(Icons.phone_outlined, contact.phone),
+                _detailLine(
+                  Icons.person_outline,
+                  'Person 2: ${contact.secondaryName}${contact.secondaryDesignation.isEmpty ? '' : ' • ${contact.secondaryDesignation}'}',
+                ),
+                _detailLine(Icons.phone_outlined, contact.secondaryPhone),
+              ] else
+                _detailLine(Icons.phone_outlined, contact.phone),
               _detailLine(Icons.email_outlined, contact.email),
               _detailLine(Icons.language_outlined, contact.website),
               _detailLine(Icons.location_on_outlined, contact.address),
@@ -358,29 +445,36 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  if (contact.phone.isNotEmpty)
+                  if (priorityContact.phone.isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: () => _runConnection(
                         'phone',
-                        () => _connectionService.makeCall(contact.phone),
+                        () =>
+                            _connectionService.makeCall(priorityContact.phone),
                       ),
                       icon: const Icon(Icons.call_outlined),
                       label: const Text('Call'),
                     ),
-                  if (contact.phone.isNotEmpty)
+                  if (priorityContact.phone.isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: () => _runConnection(
                         'WhatsApp',
-                        () => _connectionService.openWhatsApp(contact, message),
+                        () => _connectionService.openWhatsApp(
+                          priorityContact,
+                          message,
+                        ),
                       ),
                       icon: const Icon(Icons.chat_outlined),
                       label: const Text('WhatsApp'),
                     ),
-                  if (contact.email.isNotEmpty)
+                  if (priorityContact.email.isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: () => _runConnection(
                         'email',
-                        () => _connectionService.openEmail(contact, message),
+                        () => _connectionService.openEmail(
+                          priorityContact,
+                          message,
+                        ),
                       ),
                       icon: const Icon(Icons.email_outlined),
                       label: const Text('Email'),
@@ -433,8 +527,9 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
   Widget _contactTile(ContactModel contact) {
     final subtitle = [
       contact.company,
-      contact.designation,
-      contact.phone,
+      contact.priorityDesignation,
+      if (contact.hasSecondaryPerson) '2 people',
+      contact.priorityPhone,
     ].where((value) => value.trim().isNotEmpty).join(' • ');
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -448,9 +543,9 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
         leading: CircleAvatar(
           backgroundColor: AppColors.accent,
           child: Text(
-            contact.name.trim().isEmpty
+            contact.priorityName.trim().isEmpty
                 ? '?'
-                : contact.name.trim()[0].toUpperCase(),
+                : contact.priorityName.trim()[0].toUpperCase(),
             style: const TextStyle(
               color: Color(0xFF0C203B),
               fontWeight: FontWeight.bold,
@@ -458,7 +553,7 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
           ),
         ),
         title: Text(
-          contact.name,
+          contact.priorityName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
