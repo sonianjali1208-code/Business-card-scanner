@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:country_code_picker/country_code_picker.dart';
 
 import '../../core/theme/app_colors.dart';
 
@@ -23,6 +24,81 @@ class ReviewScreen extends StatefulWidget {
 }
 
 class _ReviewScreenState extends State<ReviewScreen> {
+  static const Map<String, String> _isoByCallingCode = {
+    '+1': 'US',
+    '+7': 'RU',
+    '+20': 'EG',
+    '+27': 'ZA',
+    '+30': 'GR',
+    '+31': 'NL',
+    '+32': 'BE',
+    '+33': 'FR',
+    '+34': 'ES',
+    '+36': 'HU',
+    '+39': 'IT',
+    '+40': 'RO',
+    '+41': 'CH',
+    '+43': 'AT',
+    '+44': 'GB',
+    '+45': 'DK',
+    '+46': 'SE',
+    '+47': 'NO',
+    '+48': 'PL',
+    '+49': 'DE',
+    '+51': 'PE',
+    '+52': 'MX',
+    '+54': 'AR',
+    '+55': 'BR',
+    '+56': 'CL',
+    '+57': 'CO',
+    '+60': 'MY',
+    '+61': 'AU',
+    '+62': 'ID',
+    '+63': 'PH',
+    '+64': 'NZ',
+    '+65': 'SG',
+    '+66': 'TH',
+    '+81': 'JP',
+    '+82': 'KR',
+    '+84': 'VN',
+    '+86': 'CN',
+    '+90': 'TR',
+    '+91': 'IN',
+    '+92': 'PK',
+    '+93': 'AF',
+    '+94': 'LK',
+    '+95': 'MM',
+    '+98': 'IR',
+    '+211': 'SS',
+    '+212': 'MA',
+    '+213': 'DZ',
+    '+216': 'TN',
+    '+218': 'LY',
+    '+234': 'NG',
+    '+254': 'KE',
+    '+255': 'TZ',
+    '+256': 'UG',
+    '+260': 'ZM',
+    '+263': 'ZW',
+    '+351': 'PT',
+    '+353': 'IE',
+    '+358': 'FI',
+    '+370': 'LT',
+    '+380': 'UA',
+    '+420': 'CZ',
+    '+421': 'SK',
+    '+880': 'BD',
+    '+960': 'MV',
+    '+966': 'SA',
+    '+968': 'OM',
+    '+971': 'AE',
+    '+972': 'IL',
+    '+973': 'BH',
+    '+974': 'QA',
+    '+975': 'BT',
+    '+977': 'NP',
+  };
+
   late final TextEditingController nameController;
   late final TextEditingController companyController;
   late final TextEditingController designationController;
@@ -80,12 +156,67 @@ class _ReviewScreenState extends State<ReviewScreen> {
   ContactModel? pending;
   bool wantConnect = false;
   int priorityPerson = 1;
+  String primaryCountryIso = 'IN';
+  String primaryDialCode = '+91';
+  String secondaryCountryIso = 'IN';
+  String secondaryDialCode = '+91';
 
   void notify(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  String internationalPhoneNumber(String dialCode, String input) {
+    final value = input.trim();
+    if (value.isEmpty) return '';
+
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    if (value.startsWith('+')) return '+$digits';
+    if (digits.startsWith('00')) return '+${digits.substring(2)}';
+
+    final nationalNumber = digits.startsWith('0')
+        ? digits.substring(1)
+        : digits;
+    final normalizedDialCode = dialCode.startsWith('+')
+        ? dialCode
+        : '+$dialCode';
+    return '$normalizedDialCode$nationalNumber';
+  }
+
+  void updateCountryFromNumber(String input, {required bool isSecondary}) {
+    final value = input.trim();
+    if (!value.startsWith('+') && !value.startsWith('00')) return;
+
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    final internationalDigits = value.startsWith('00')
+        ? digits.substring(2)
+        : digits;
+    final maxPrefixLength = internationalDigits.length < 3
+        ? internationalDigits.length
+        : 3;
+
+    for (var length = maxPrefixLength; length > 0; length--) {
+      final dialCode = '+${internationalDigits.substring(0, length)}';
+      final isoCode = _isoByCallingCode[dialCode];
+      if (isoCode == null) continue;
+
+      if (isSecondary) {
+        if (secondaryCountryIso == isoCode) return;
+        setState(() {
+          secondaryCountryIso = isoCode;
+          secondaryDialCode = dialCode;
+        });
+      } else {
+        if (primaryCountryIso == isoCode) return;
+        setState(() {
+          primaryCountryIso = isoCode;
+          primaryDialCode = dialCode;
+        });
+      }
+      return;
+    }
   }
 
   Future<void> save(bool connect) async {
@@ -106,10 +237,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
           name: nameController.text.trim(),
           company: companyController.text.trim(),
           designation: designationController.text.trim(),
-          phone: phoneController.text.trim(),
+          phone: internationalPhoneNumber(
+            primaryDialCode,
+            phoneController.text,
+          ),
           secondaryName: secondaryNameController.text.trim(),
           secondaryDesignation: secondaryDesignationController.text.trim(),
-          secondaryPhone: secondaryPhoneController.text.trim(),
+          secondaryPhone: internationalPhoneNumber(
+            secondaryDialCode,
+            secondaryPhoneController.text,
+          ),
           priorityPerson: priorityPerson,
           email: emailController.text.trim(),
           website: websiteController.text.trim(),
@@ -283,6 +420,52 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
   }
 
+  Widget buildPhoneField({
+    required String label,
+    required TextEditingController controller,
+    required bool isSecondary,
+  }) {
+    final countryIso = isSecondary ? secondaryCountryIso : primaryCountryIso;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: TextField(
+        controller: controller,
+        readOnly: busy || pending != null,
+        keyboardType: TextInputType.phone,
+        onChanged: (value) =>
+            updateCountryFromNumber(value, isSecondary: isSecondary),
+        decoration: InputDecoration(
+          labelText: label,
+          prefixIcon: const Icon(
+            Icons.phone_outlined,
+            color: AppColors.textPrimary,
+          ),
+          prefix: CountryCodePicker(
+            key: ValueKey('$isSecondary-$countryIso'),
+            initialSelection: countryIso,
+            favorite: const ['+91', '+1', '+44'],
+            showCountryOnly: false,
+            showOnlyCountryWhenClosed: false,
+            alignLeft: false,
+            padding: EdgeInsets.zero,
+            onChanged: (country) {
+              setState(() {
+                if (isSecondary) {
+                  secondaryCountryIso = country.code ?? 'IN';
+                  secondaryDialCode = country.dialCode ?? '+91';
+                } else {
+                  primaryCountryIso = country.code ?? 'IN';
+                  primaryDialCode = country.dialCode ?? '+91';
+                }
+              });
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -345,11 +528,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
                           icon: Icons.person_outline,
                           controller: nameController,
                         ),
-                        buildField(
+                        buildPhoneField(
                           label: 'Contact Number',
-                          icon: Icons.phone_outlined,
                           controller: phoneController,
-                          keyboardType: TextInputType.phone,
+                          isSecondary: false,
                         ),
                         buildField(
                           label: 'Designation',
@@ -393,11 +575,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
                                     ),
                             ),
                           ),
-                        buildField(
+                        buildPhoneField(
                           label: 'Contact Number',
-                          icon: Icons.phone_outlined,
                           controller: secondaryPhoneController,
-                          keyboardType: TextInputType.phone,
+                          isSecondary: true,
                         ),
                         buildField(
                           label: 'Designation',
