@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-
 import '../../core/theme/app_colors.dart';
 import '../../shared/widgets/company_logo.dart';
 import '../../shared/widgets/scanner_logo.dart';
@@ -8,8 +7,10 @@ import '../scanner/image_service.dart';
 import '../scanner/ocr_service.dart';
 import '../scanner/card_parser.dart';
 import '../scanner/review_screen.dart';
-
 import '../contacts/my_contacts_screen.dart';
+import '../scanner/ai_card_extractor.dart';
+import '../scanner/card_model.dart';
+
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -25,6 +26,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final ImageService imageService = ImageService();
 
   final OcrService ocrService = OcrService();
+  final AiCardExtractor aiCardExtractor = AiCardExtractor();
 
   bool isScanning = false;
 
@@ -123,7 +125,59 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
-      final card = CardParser.parse(extractedText);
+      final parsedCard = CardParser.parse(extractedText);
+
+      AiCardExtraction? aiResult;
+try {
+  final result = await aiCardExtractor.extractFromText(extractedText);
+  aiResult = result;
+  debugPrint('GEMINI_AI_SUCCESS: ${result.people.length} people returned');
+} catch (error) {
+  debugPrint('GEMINI_AI_FAILED: $error');
+  aiResult = null;
+}
+
+      final people =
+          aiResult?.people
+              .map(
+                (person) => CardPerson(
+                  name: person.name,
+                  phone: person.phone,
+                  designation: person.designation,
+                ),
+              )
+              .toList() ??
+          <CardPerson>[];
+
+      final firstPerson = people.isNotEmpty ? people.first : null;
+
+      final card = CardModel(
+        name: firstPerson?.name.isNotEmpty == true
+            ? firstPerson!.name
+            : parsedCard.name,
+        phone: firstPerson?.phone.isNotEmpty == true
+            ? firstPerson!.phone
+            : parsedCard.phone,
+        designation: firstPerson?.designation.isNotEmpty == true
+            ? firstPerson!.designation
+            : parsedCard.designation,
+        company: aiResult?.company.isNotEmpty == true
+            ? aiResult!.company
+            : parsedCard.company,
+        email: aiResult?.email.isNotEmpty == true
+            ? aiResult!.email
+            : parsedCard.email,
+        website: aiResult?.website.isNotEmpty == true
+            ? aiResult!.website
+            : parsedCard.website,
+        address: aiResult?.address.isNotEmpty == true
+            ? aiResult!.address
+            : parsedCard.address,
+        rawText: extractedText,
+        people: people,
+      );
+
+          if (!mounted) return;
 
       await Navigator.push(
         context,

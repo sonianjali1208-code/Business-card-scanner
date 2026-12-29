@@ -1,3 +1,15 @@
+class CardPerson {
+  final String name;
+  final String phone;
+  final String designation;
+
+  const CardPerson({
+    this.name = '',
+    this.phone = '',
+    this.designation = '',
+  });
+}
+
 class CardModel {
   final String name;
   final String company;
@@ -7,6 +19,7 @@ class CardModel {
   final String website;
   final String address;
   final String rawText;
+  final List<CardPerson> people;
 
   const CardModel({
     this.name = '',
@@ -17,5 +30,6 @@ class CardModel {
     this.website = '',
     this.address = '',
     this.rawText = '',
+    this.people = const [],
   });
 }
