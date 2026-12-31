@@ -186,6 +186,31 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Widget _scanButton({required bool fromCamera}) {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: Colors.transparent,
+          foregroundColor: AppColors.textPrimary,
+          iconColor: AppColors.primary,
+          side: const BorderSide(color: AppColors.primary, width: 1.5),
+          minimumSize: const Size(0, 55),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        onPressed: isScanning ? null : () => scanCard(fromCamera: fromCamera),
+        icon: Icon(
+          fromCamera ? Icons.camera_alt_outlined : Icons.image_outlined,
+          size: 26,
+        ),
+        label: Text(fromCamera ? 'Scan Business Card' : 'Import from Gallery'),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -283,57 +308,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 const SizedBox(height: 25),
 
-                // Scan Card Button
-                Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    gradient: AppColors.primaryGradient,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.transparent,
-                      shadowColor: Colors.transparent,
-                      elevation: 0,
-                    ),
-                    onPressed: isScanning
-                        ? null
-                        : () => scanCard(fromCamera: true),
-
-                    icon: const Icon(Icons.camera_alt_outlined, size: 26),
-                    label: const Text('Scan Business Card'),
-                  ),
-                ),
+                _scanButton(fromCamera: true),
 
                 const SizedBox(height: 15),
 
-                // Gallery Button
-                SizedBox(
-                  width: double.infinity,
-                  height: 55,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Colors.white,
-                      side: const BorderSide(color: AppColors.textSecondary),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-
-                    onPressed: isScanning
-                        ? null
-                        : () => scanCard(fromCamera: false),
-
-                    icon: const Icon(Icons.image_outlined, size: 26),
-                    label: const Text(
-                      'Import from Gallery',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
+                _scanButton(fromCamera: false),
 
                 const SizedBox(height: 30),
 

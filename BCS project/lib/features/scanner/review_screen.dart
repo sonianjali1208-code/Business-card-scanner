@@ -418,8 +418,96 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
   }
 
+  // Use the same Material library as the rest of Review Contact. The
+  // country package supplies data and flags, not the tap target or dialog.
+  static final _countries = codes.map(CountryCode.fromJson).toList();
+
+  Widget _flag(CountryCode country) => Image.asset(
+    country.flagUri!,
+    package: 'country_code_picker',
+    width: 28,
+    errorBuilder: (_, _, _) => const Icon(Icons.public, size: 24),
+  );
+
+  Future<void> _pickCountry(_ReviewPersonFields person) async {
+    if (locked) return;
+    FocusScope.of(context).unfocus();
+    const favorites = ['IN', 'US', 'GB'];
+    final countries = [
+      for (final iso in favorites) CountryCode.fromCountryCode(iso),
+      ..._countries.where((c) => !favorites.contains(c.code)),
+    ];
+    var query = '';
+    final choice = await showModalBottomSheet<CountryCode>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.surface,
+      builder: (sheet) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+        child: FractionallySizedBox(
+          heightFactor: 0.85,
+          child: StatefulBuilder(
+            builder: (context, refresh) {
+              final visible = countries.where((c) {
+                final terms =
+                    '${c.name} ${c.code} ${c.dialCode} ${c.code == 'IN' ? 'India' : ''}';
+                return terms.toLowerCase().contains(query);
+              }).toList();
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Search country or dial code',
+                      ),
+                      onChanged: (value) => refresh(() {
+                        query = value.trim().toLowerCase();
+                      }),
+                    ),
+                  ),
+                  Expanded(
+                    child: visible.isEmpty
+                        ? const Center(child: Text('No matching countries'))
+                        : ListView.builder(
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            itemCount: visible.length,
+                            itemBuilder: (context, index) {
+                              final country = visible[index];
+                              return ListTile(
+                                leading: _flag(country),
+                                title: Text(
+                                  country.code == 'IN'
+                                      ? 'India'
+                                      : country.name ?? country.code!,
+                                ),
+                                trailing: Text(country.dialCode!),
+                                selected: country.code == person.countryIso,
+                                onTap: () => Navigator.pop(sheet, country),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null || locked || person != selected) return;
+    setState(() {
+      person.countryIso = choice.code!;
+      person.dialCode = choice.dialCode!;
+    });
+  }
+
   Widget buildPhoneField(int personIndex) {
     final person = peopleFields[personIndex];
+    final country = CountryCode.tryFromCountryCode(person.countryIso);
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: TextField(
@@ -430,24 +518,28 @@ class _ReviewScreenState extends State<ReviewScreen> {
         decoration: InputDecoration(
           labelText: 'Contact Number',
           floatingLabelBehavior: FloatingLabelBehavior.always,
-          prefixIcon: IntrinsicWidth(
-            child: IgnorePointer(
-              ignoring: locked,
-              child: CountryCodePicker(
-                key: ValueKey('$personIndex-${person.countryIso}'),
-                initialSelection: person.countryIso,
-                favorite: const ['+91', '+1', '+44'],
-                showCountryOnly: false,
-                showOnlyCountryWhenClosed: false,
-                alignLeft: false,
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                textStyle: const TextStyle(color: AppColors.textPrimary),
-                onChanged: (country) {
-                  setState(() {
-                    person.countryIso = country.code ?? 'IN';
-                    person.dialCode = country.dialCode ?? '+91';
-                  });
-                },
+          prefixIcon: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: locked ? null : () => _pickCountry(person),
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.only(left: 14, right: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (country != null) ...[
+                      _flag(country),
+                      const SizedBox(width: 8),
+                    ],
+                    Text(
+                      person.dialCode,
+                      semanticsLabel: 'Country code ${person.dialCode}',
+                      style: Theme.of(context).textTheme.bodyLarge
+                          ?.copyWith(color: AppColors.textPrimary),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -511,6 +603,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
   @override
   Widget build(BuildContext context) {
     final person = selected;
+    final saveStyle = OutlinedButton.styleFrom(
+      backgroundColor: Colors.transparent,
+      foregroundColor: AppColors.accent,
+      side: const BorderSide(color: AppColors.accent, width: 1.5),
+      minimumSize: const Size(0, 52),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+      elevation: 0,
+    );
     final invalidEmail = CardParser.invalidEmail(widget.card.rawText);
     final next = peopleFields.indexWhere((p) => p.saved == null);
     return PopScope(
@@ -731,31 +833,20 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       children: [
                         Expanded(
                           child: OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppColors.accent,
-                              side: const BorderSide(color: AppColors.accent),
-                              minimumSize: const Size(0, 52),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                            ),
+                            style: saveStyle,
                             onPressed: () => save(false),
                             child: const Text('Save', maxLines: 1),
                           ),
                         ),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.accent,
-                              foregroundColor: const Color(0xFF0C203B),
-                              minimumSize: const Size(0, 52),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                            ),
+                          child: OutlinedButton(
+                            style: saveStyle,
                             onPressed: () => save(true),
-                            child: const Text('Save & Connect', maxLines: 1),
+                            child: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('Save & Connect', maxLines: 1),
+                            ),
                           ),
                         ),
                       ],

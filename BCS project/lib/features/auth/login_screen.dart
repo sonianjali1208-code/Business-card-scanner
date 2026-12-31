@@ -232,7 +232,7 @@ void dispose() {
                               hintText: 'Email address',
                               prefixIcon: Icon(
                                 Icons.email_outlined,
-                                color: AppColors.textPrimary,
+                                color: AppColors.secondary,
                               ),
                             ),
                             validator: (value) {
