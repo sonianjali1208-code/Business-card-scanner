@@ -15,11 +15,12 @@ class ContactsDatabase {
     final databasePath = await getDatabasesPath();
     return openDatabase(
       p.join(databasePath, 'business_contacts.db'),
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE contacts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scanId INTEGER,
             userId TEXT NOT NULL,
             deviceContactId TEXT NOT NULL DEFAULT '',
             secondaryDeviceContactId TEXT NOT NULL DEFAULT '',
@@ -44,6 +45,7 @@ class ContactsDatabase {
         ''');
         await _createIndexes(db);
         await _createHistory(db);
+        await _indexHistory(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -63,7 +65,28 @@ class ContactsDatabase {
             'ALTER TABLE contacts ADD COLUMN priorityPerson INTEGER NOT NULL DEFAULT 1',
           );
         }
+        if (oldVersion < 3) {
+          await _createHistory(db);
+          await db.execute('ALTER TABLE contacts ADD COLUMN scanId INTEGER');
+          // Earlier versions stored just the first saved contact per card.
+          await db.execute('''
+            UPDATE contacts SET scanId = (
+              SELECT MAX(h.id) FROM scan_history h
+              WHERE h.userId = contacts.userId AND h.contactId = contacts.id
+            )
+          ''');
+          await _indexHistory(db);
+        }
       },
+    );
+  }
+
+  Future<void> _indexHistory(DatabaseExecutor db) async {
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS scans_by_user ON scan_history(userId, scannedAt, id)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS contacts_by_scan ON contacts(userId, scanId)',
     );
   }
 
@@ -86,18 +109,45 @@ class ContactsDatabase {
     ''');
   }
 
-  Future<int> saveContact(ContactModel contact) async {
+  /// Save one person and return the scan ID to reuse during this review.
+  Future<({int contactId, int scanId})> saveScanContact(
+    ContactModel contact, {
+    int? scanId,
+  }) async {
     final db = await database;
     return db.transaction((txn) async {
-      final contactId = await txn.insert('contacts', contact.toMap());
-      await txn.insert('scan_history', {
-        'userId': contact.userId,
-        'contactId': contactId,
-        'name': contact.priorityName,
-        'company': contact.company,
-        'scannedAt': contact.createdAt,
+      final uid = contact.userId;
+      final existing = scanId == null
+          ? null
+          : await txn.query(
+              'scan_history',
+              columns: ['id'],
+              where: 'id = ? AND userId = ?',
+              whereArgs: [scanId, uid],
+              limit: 1,
+            );
+      final isNew = existing == null || existing.isEmpty;
+      final groupId = isNew
+          ? await txn.insert('scan_history', {
+              'userId': uid,
+              'name': contact.priorityName,
+              'company': contact.company,
+              'scannedAt': contact.createdAt,
+            })
+          : scanId!;
+      final contactId = await txn.insert('contacts', {
+        ...contact.toMap(),
+        'scanId': groupId,
       });
-      return contactId;
+      if (isNew) {
+        await txn.update(
+          'scan_history',
+          {'contactId': contactId},
+          where: 'id = ? AND userId = ?',
+          whereArgs: [groupId, uid],
+        );
+      }
+      return (contactId: contactId, scanId: groupId);
     });
   }
 
@@ -176,27 +226,55 @@ class ContactsDatabase {
     return rows.map(ContactModel.fromMap).toList();
   }
 
-  Future<List<Map<String, dynamic>>> getHistory(
-    String userId, {
-    int? limit,
-  }) async {
+  Future<List<ScanEntry>> getHistory(String userId, {int? limit}) async {
     final db = await database;
-    return db.query(
-      'scan_history',
-      where: 'userId = ?',
-      whereArgs: [userId],
-      orderBy: 'scannedAt DESC, id DESC',
-      limit: limit,
+    // Apply the home screen limit to cards before joining their people.
+    final rows = await db.rawQuery(
+      '''
+      SELECT h.id AS historyId, h.name AS scannedName, h.company AS scannedCompany,
+             h.scannedAt, c.*
+      FROM (
+        SELECT * FROM scan_history WHERE userId = ?
+        ORDER BY scannedAt DESC, id DESC LIMIT ?
+      ) h
+      LEFT JOIN contacts c ON c.userId = h.userId AND c.scanId = h.id
+      ORDER BY h.scannedAt DESC, h.id DESC, c.id
+    ''',
+      [userId, limit ?? -1],
     );
+    final scans = <int, ScanEntry>{};
+    for (final row in rows) {
+      final id = row['historyId'] as int;
+      final entry = scans.putIfAbsent(
+        id,
+        () => ScanEntry(
+          id: id,
+          userId: userId,
+          name: row['scannedName'] as String,
+          company: row['scannedCompany'] as String,
+          date: DateTime.tryParse(row['scannedAt'] as String)?.toLocal(),
+        ),
+      );
+      if (row['id'] != null) entry.people.add(ContactModel.fromMap(row));
+    }
+    return scans.values.toList();
   }
 
   Future<int> deleteHistory(int id, String userId) async {
     final db = await database;
-    return db.delete(
-      'scan_history',
-      where: 'id = ? AND userId = ?',
-      whereArgs: [id, userId],
-    );
+    return db.transaction((txn) async {
+      await txn.update(
+        'contacts',
+        {'scanId': null},
+        where: 'scanId = ? AND userId = ?',
+        whereArgs: [id, userId],
+      );
+      return txn.delete(
+        'scan_history',
+        where: 'id = ? AND userId = ?',
+        whereArgs: [id, userId],
+      );
+    });
   }
 
   Future<int> getContactCount(String userId) async {
@@ -207,4 +285,36 @@ class ContactsDatabase {
     );
     return Sqflite.firstIntValue(rows) ?? 0;
   }
+}
+
+class ScanEntry {
+  ScanEntry({
+    required this.id,
+    required this.userId,
+    required this.name,
+    required this.company,
+    required this.date,
+  });
+  final int id;
+  final String userId;
+  final String name;
+  final String company;
+  final DateTime? date;
+  final List<ContactModel> people = [];
+
+  String get title =>
+      people.isEmpty ? name : people.map((c) => c.name).join(' & ');
+  String get organization => people.isEmpty ? company : people.first.company;
+  bool matches(String query) => [
+    name,
+    company,
+    for (final c in people) ...[
+      c.name,
+      c.secondaryName,
+      c.company,
+      c.phone,
+      c.secondaryPhone,
+      c.email,
+    ],
+  ].any((field) => field.toLowerCase().contains(query.trim().toLowerCase()));
 }

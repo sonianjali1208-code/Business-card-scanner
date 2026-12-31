@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../core/theme/app_colors.dart';
 import '../../shared/widgets/company_logo.dart';
 import '../../shared/widgets/scanner_logo.dart';
 import '../auth/auth_service.dart';
+import '../history/history_screen.dart';
 import '../scanner/image_service.dart';
 import '../scanner/ocr_service.dart';
 import '../scanner/card_parser.dart';
@@ -10,7 +12,6 @@ import '../scanner/review_screen.dart';
 import '../contacts/my_contacts_screen.dart';
 import '../scanner/ai_card_extractor.dart';
 import '../scanner/card_model.dart';
-
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -23,6 +24,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final AuthService authService = AuthService();
 
   int selectedIndex = 0;
+  int recentRevision = 0;
   final ImageService imageService = ImageService();
 
   final OcrService ocrService = OcrService();
@@ -85,6 +87,20 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> openHistory() async {
+    if (isScanning) return;
+    setState(() => selectedIndex = 2);
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const HistoryScreen()),
+    );
+    if (!mounted) return;
+    setState(() {
+      selectedIndex = 0;
+      recentRevision++;
+    });
+  }
+
   Future<void> openMyContacts() async {
     setState(() {
       selectedIndex = 1;
@@ -98,6 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) {
       setState(() {
         selectedIndex = 0;
+        recentRevision++;
       });
     }
   }
@@ -125,59 +142,29 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
-      final parsedCard = CardParser.parse(extractedText);
-
       AiCardExtraction? aiResult;
-try {
-  final result = await aiCardExtractor.extractFromText(extractedText);
-  aiResult = result;
-  debugPrint('GEMINI_AI_SUCCESS: ${result.people.length} people returned');
-} catch (error) {
-  debugPrint('GEMINI_AI_FAILED: $error');
-  aiResult = null;
-}
+      try {
+        aiResult = await aiCardExtractor.extractFromText(extractedText);
+      } catch (_) {
+        debugPrint('AI extraction unavailable. Using local card parsing.');
+      }
+      if (!mounted) return;
 
-      final people =
-          aiResult?.people
-              .map(
-                (person) => CardPerson(
-                  name: person.name,
-                  phone: person.phone,
-                  designation: person.designation,
-                ),
-              )
-              .toList() ??
-          <CardPerson>[];
-
-      final firstPerson = people.isNotEmpty ? people.first : null;
-
-      final card = CardModel(
-        name: firstPerson?.name.isNotEmpty == true
-            ? firstPerson!.name
-            : parsedCard.name,
-        phone: firstPerson?.phone.isNotEmpty == true
-            ? firstPerson!.phone
-            : parsedCard.phone,
-        designation: firstPerson?.designation.isNotEmpty == true
-            ? firstPerson!.designation
-            : parsedCard.designation,
-        company: aiResult?.company.isNotEmpty == true
-            ? aiResult!.company
-            : parsedCard.company,
-        email: aiResult?.email.isNotEmpty == true
-            ? aiResult!.email
-            : parsedCard.email,
-        website: aiResult?.website.isNotEmpty == true
-            ? aiResult!.website
-            : parsedCard.website,
-        address: aiResult?.address.isNotEmpty == true
-            ? aiResult!.address
-            : parsedCard.address,
-        rawText: extractedText,
-        people: people,
+      final card = CardParser.parse(
+        extractedText,
+        suggestions:
+            aiResult?.people.map(
+              (person) => CardPerson(
+                name: person.name,
+                phone: person.phone,
+                designation: person.designation,
+              ),
+            ) ??
+            const <CardPerson>[],
+        companyHint: aiResult?.company ?? '',
+        websiteHint: aiResult?.website ?? '',
+        addressHint: aiResult?.address ?? '',
       );
-
-          if (!mounted) return;
 
       await Navigator.push(
         context,
@@ -193,6 +180,7 @@ try {
       if (mounted) {
         setState(() {
           isScanning = false;
+          recentRevision++;
         });
       }
     }
@@ -368,58 +356,28 @@ try {
                     ),
                   ),
 
-                // Recent Scans
-                const Text(
-                  'Recent Scans',
-                  style: TextStyle(
-                    fontSize: 21,
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.textPrimary,
-                  ),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Recent Scans',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: isScanning ? null : openHistory,
+                      child: const Text('View all'),
+                    ),
+                  ],
                 ),
-
-                const SizedBox(height: 15),
-
-                // Empty History
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(25),
-                  decoration: BoxDecoration(
-                    gradient: AppColors.glassGradient,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: AppColors.glassBorder),
-                  ),
-                  child: const Column(
-                    children: [
-                      Icon(
-                        Icons.contact_page_outlined,
-                        size: 45,
-                        color: AppColors.textSecondary,
-                      ),
-
-                      SizedBox(height: 12),
-
-                      Text(
-                        'No cards scanned yet',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-
-                      SizedBox(height: 6),
-
-                      Text(
-                        'Your scanned contacts will appear here.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
+                const SizedBox(height: 8),
+                IgnorePointer(
+                  ignoring: isScanning,
+                  child: ScanList(key: ValueKey(recentRevision), recent: true),
                 ),
               ],
             ),
@@ -428,26 +386,27 @@ try {
       ),
 
       // Bottom Navigation
-      // Bottom Navigation
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: selectedIndex,
         backgroundColor: AppColors.surface,
         selectedItemColor: AppColors.primary,
         unselectedItemColor: AppColors.textSecondary,
         type: BottomNavigationBarType.fixed,
-        onTap: (index) {
-          if (index == 0) {
-            setState(() {
-              selectedIndex = 0;
-            });
-          } else if (index == 1) {
-            openMyContacts();
-          } else if (index == 2) {
-            showMessage('Scan history coming next');
-          } else if (index == 3) {
-            showMessage('Profile coming soon');
-          }
-        },
+        onTap: isScanning
+            ? null
+            : (index) {
+                if (index == 0) {
+                  setState(() {
+                    selectedIndex = 0;
+                  });
+                } else if (index == 1) {
+                  openMyContacts();
+                } else if (index == 2) {
+                  openHistory();
+                } else if (index == 3) {
+                  showMessage('Profile coming soon');
+                }
+              },
         items: const [
           BottomNavigationBarItem(
             icon: Icon(Icons.home_rounded),

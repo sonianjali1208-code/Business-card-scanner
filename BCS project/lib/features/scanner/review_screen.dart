@@ -12,6 +12,7 @@ import '../contacts/contact_service.dart';
 import '../contacts/contacts_database.dart';
 import '../contacts/connect_sheet.dart';
 import 'card_model.dart';
+import 'card_parser.dart';
 
 class ReviewScreen extends StatefulWidget {
   final CardModel card;
@@ -99,68 +100,55 @@ class _ReviewScreenState extends State<ReviewScreen> {
     '+977': 'NP',
   };
 
-  late final TextEditingController nameController;
-  late final TextEditingController companyController;
-  late final TextEditingController designationController;
-  late final TextEditingController phoneController;
-  late final TextEditingController secondaryNameController;
-  late final TextEditingController secondaryDesignationController;
-  late final TextEditingController secondaryPhoneController;
-  late final TextEditingController emailController;
-  late final TextEditingController websiteController;
-  late final TextEditingController addressController;
+  late final List<_ReviewPersonFields> peopleFields;
+  int selectedIndex = 0;
+  _ReviewPersonFields get selected => peopleFields[selectedIndex];
+  bool get locked => busy || selected.pending != null || selected.saved != null;
+  final scanIds = <String, int>{};
+  final selectorKey = GlobalKey();
+
+  void selectPerson(int index) {
+    if (busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() => selectedIndex = index);
+  }
 
   @override
   void initState() {
     super.initState();
 
-    nameController = TextEditingController(text: widget.card.name);
-
-    companyController = TextEditingController(text: widget.card.company);
-
-    designationController = TextEditingController(
-      text: widget.card.designation,
-    );
-
-    phoneController = TextEditingController(text: widget.card.phone);
-    secondaryNameController = TextEditingController();
-    secondaryDesignationController = TextEditingController();
-    secondaryPhoneController = TextEditingController();
-
-    emailController = TextEditingController(text: widget.card.email);
-
-    websiteController = TextEditingController(text: widget.card.website);
-
-    addressController = TextEditingController(text: widget.card.address);
+    final detectedPeople = widget.card.people.isNotEmpty
+        ? widget.card.people
+        : <CardPerson>[
+            CardPerson(
+              name: widget.card.name,
+              phone: widget.card.phone,
+              designation: widget.card.designation,
+            ),
+          ];
+    peopleFields = detectedPeople
+        .map((p) => _ReviewPersonFields(p, widget.card))
+        .toList();
+    for (var index = 0; index < peopleFields.length; index++) {
+      updateCountryFromNumber(
+        peopleFields[index].phoneController.text,
+        index,
+        rebuild: false,
+      );
+    }
   }
 
   @override
   void dispose() {
-    nameController.dispose();
-    companyController.dispose();
-    designationController.dispose();
-    phoneController.dispose();
-    secondaryNameController.dispose();
-    secondaryDesignationController.dispose();
-    secondaryPhoneController.dispose();
-    emailController.dispose();
-    websiteController.dispose();
-    addressController.dispose();
-
+    for (final person in peopleFields) {
+      person.dispose();
+    }
     super.dispose();
   }
 
   final service = ContactService();
   final db = ContactsDatabase.instance;
   bool busy = false;
-  ContactModel? pending;
-  bool wantConnect = false;
-  int priorityPerson = 1;
-  String primaryCountryIso = 'IN';
-  String primaryDialCode = '+91';
-  String secondaryCountryIso = 'IN';
-  String secondaryDialCode = '+91';
-
   void notify(String message) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -174,7 +162,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
 
     final digits = value.replaceAll(RegExp(r'\D'), '');
     if (value.startsWith('+')) return '+$digits';
-    if (digits.startsWith('00')) return '+${digits.substring(2)}';
+    if (value.startsWith('00')) return '+${digits.substring(2)}';
 
     final nationalNumber = digits.startsWith('0')
         ? digits.substring(1)
@@ -185,9 +173,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
     return '$normalizedDialCode$nationalNumber';
   }
 
-  void updateCountryFromNumber(String input, {required bool isSecondary}) {
+  void updateCountryFromNumber(
+    String input,
+    int personIndex, {
+    bool rebuild = true,
+  }) {
     final value = input.trim();
-    if (!value.startsWith('+') && !value.startsWith('00')) return;
+    if (!value.startsWith('+') && !value.startsWith('00')) {
+      if (!rebuild && RegExp(r'^91[6-9]\d{9}$').hasMatch(value)) {
+        peopleFields[personIndex].phoneController.text = value.substring(2);
+      }
+      return;
+    }
 
     final digits = value.replaceAll(RegExp(r'\D'), '');
     final internationalDigits = value.startsWith('00')
@@ -202,199 +199,196 @@ class _ReviewScreenState extends State<ReviewScreen> {
       final isoCode = _isoByCallingCode[dialCode];
       if (isoCode == null) continue;
 
-      if (isSecondary) {
-        if (secondaryCountryIso == isoCode) return;
-        setState(() {
-          secondaryCountryIso = isoCode;
-          secondaryDialCode = dialCode;
-        });
-      } else {
-        if (primaryCountryIso == isoCode) return;
-        setState(() {
-          primaryCountryIso = isoCode;
-          primaryDialCode = dialCode;
-        });
+      final person = peopleFields[personIndex];
+      final localPart = internationalDigits.substring(length);
+      person.countryIso = isoCode;
+      person.dialCode = dialCode;
+      if (!rebuild || localPart.length >= 7) {
+        person.phoneController.value = TextEditingValue(
+          text: localPart,
+          selection: TextSelection.collapsed(offset: localPart.length),
+        );
       }
+      if (rebuild) setState(() {});
       return;
     }
   }
 
-  Future<void> save(bool connect) async {
+  void addPerson() {
     if (busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      peopleFields.add(_ReviewPersonFields(const CardPerson(), widget.card));
+      selectedIndex = peopleFields.length - 1;
+    });
+  }
+
+  void removePerson(int index) {
+    if (locked || peopleFields.length <= 1) return;
+    FocusScope.of(context).unfocus();
+    final removed = peopleFields.removeAt(index);
+    setState(() {
+      if (selectedIndex >= peopleFields.length) selectedIndex--;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => removed.dispose());
+  }
+
+  Future<void> openConnection(ContactModel contact) async {
+    if (FirebaseAuth.instance.currentUser?.uid != contact.userId) {
+      notify('Sign back into the account that saved this contact.');
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0C203B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => ConnectSheet(contact: contact),
+    );
+  }
+
+  ContactModel? readContact(_ReviewPersonFields person, String userId) {
+    final name = person.nameController.text.trim();
+    if (name.isEmpty) {
+      notify('Enter a full name.');
+      return null;
+    }
+    final email = person.emailController.text.trim();
+    if (email.isNotEmpty &&
+        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      notify('Correct the email address or clear the field.');
+      return null;
+    }
+    final input = person.phoneController.text.trim();
+    final phone = internationalPhoneNumber(person.dialCode, input);
+    if (phone.isNotEmpty &&
+        (!RegExp(r'^\+?[\d ().-]+$').hasMatch(input) ||
+            !RegExp(r'^\+[1-9]\d{6,14}$').hasMatch(phone))) {
+      notify('Check the phone number for $name.');
+      return null;
+    }
+    if (phone.isEmpty && email.isEmpty) {
+      notify('Add a phone number or an email address for $name.');
+      return null;
+    }
+    final now = DateTime.now().toUtc().toIso8601String();
+    return ContactModel(
+      userId: userId,
+      name: name,
+      company: person.companyController.text.trim(),
+      designation: person.designationController.text.trim(),
+      phone: phone,
+      email: email,
+      website: person.websiteController.text.trim(),
+      address: person.addressController.text.trim(),
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  Future<bool> confirmDuplicate(ContactModel item) async {
+    final local = await db.getContacts(item.userId);
+    final phone = service.normalizePhone(item.phone);
+    final email = item.email.toLowerCase();
+    final duplicate = local.any(
+      (contact) =>
+          (phone.isNotEmpty &&
+              (service.normalizePhone(contact.phone) == phone ||
+                  service.normalizePhone(contact.secondaryPhone) == phone)) ||
+          (email.isNotEmpty && contact.email.toLowerCase() == email),
+    );
+    if (!duplicate && !await service.isDuplicate(item)) return true;
+    if (!mounted) return false;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Possible duplicate'),
+        content: Text(
+          'This phone number or email already exists. Save ${item.name} anyway?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save anyway'),
+          ),
+        ],
+      ),
+    );
+    return proceed == true;
+  }
+
+  Future<void> save(bool connect) async {
+    final person = selected;
+    if (busy || person.saved != null) return;
     FocusScope.of(context).unfocus();
     final user = FirebaseAuth.instance.currentUser;
     if (user == null ||
         !user.emailVerified ||
-        (pending != null && pending!.userId != user.uid)) {
+        (person.pending != null && person.pending!.userId != user.uid)) {
       notify('Sign in with your verified account first.');
       return;
     }
-    final now = DateTime.now().toUtc().toIso8601String();
-    var item =
-        pending ??
-        ContactModel(
-          userId: user.uid,
-          name: nameController.text.trim(),
-          company: companyController.text.trim(),
-          designation: designationController.text.trim(),
-          phone: internationalPhoneNumber(
-            primaryDialCode,
-            phoneController.text,
-          ),
-          secondaryName: secondaryNameController.text.trim(),
-          secondaryDesignation: secondaryDesignationController.text.trim(),
-          secondaryPhone: internationalPhoneNumber(
-            secondaryDialCode,
-            secondaryPhoneController.text,
-          ),
-          priorityPerson: priorityPerson,
-          email: emailController.text.trim(),
-          website: websiteController.text.trim(),
-          address: addressController.text.trim(),
-          createdAt: now,
-          updatedAt: now,
-        );
-    if (item.name.isEmpty || (item.phone.isEmpty && item.email.isEmpty)) {
-      notify('Enter a name and a phone number or email.');
-      return;
-    }
-    if (item.secondaryPhone.isNotEmpty && item.secondaryName.isEmpty) {
-      notify("Enter the second person's name for their phone number.");
-      return;
-    }
-    if (item.email.isNotEmpty &&
-        !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(item.email)) {
-      notify('Check the email address.');
-      return;
-    }
-    final digits = item.phone.replaceAll(RegExp(r'\D'), '');
-    if (item.phone.isNotEmpty &&
-        (digits.length < 7 ||
-            digits.length > 15 ||
-            !RegExp(r'^\+?[\d ().-]+$').hasMatch(item.phone))) {
-      notify('Check the phone number.');
-      return;
-    }
-    final secondaryDigits = item.secondaryPhone.replaceAll(RegExp(r'\D'), '');
-    if (item.secondaryPhone.isNotEmpty &&
-        (secondaryDigits.length < 7 ||
-            secondaryDigits.length > 15 ||
-            !RegExp(r'^\+?[\d ().-]+$').hasMatch(item.secondaryPhone))) {
-      notify("Check the second person's phone number.");
-      return;
-    }
-    if (item.priorityPerson == 2 && !item.hasSecondaryPerson) {
-      notify('Add the optional second person before prioritizing them.');
-      return;
-    }
+    final item = person.pending ?? readContact(person, user.uid);
+    if (item == null) return;
+    bool sameUser() => FirebaseAuth.instance.currentUser?.uid == user.uid;
     setState(() {
       busy = true;
-      wantConnect = connect;
+      person.wantConnect = connect;
     });
-    bool sameUser() => FirebaseAuth.instance.currentUser?.uid == user.uid;
-    bool completed = false;
     try {
-      if (pending == null) {
+      if (person.pending == null) {
         if (!await service.requestPermission()) {
           notify('Allow Contacts access in Settings to save on your phone.');
           return;
         }
-        final local = await db.getContacts(user.uid);
-        final duplicate =
-            local.any(
-              (c) =>
-                  (item.phone.isNotEmpty &&
-                      service.normalizePhone(c.phone) ==
-                          service.normalizePhone(item.phone)) ||
-                  (item.secondaryPhone.isNotEmpty &&
-                      (service.normalizePhone(c.phone) ==
-                              service.normalizePhone(item.secondaryPhone) ||
-                          service.normalizePhone(c.secondaryPhone) ==
-                              service.normalizePhone(item.secondaryPhone))) ||
-                  (item.email.isNotEmpty &&
-                      c.email.toLowerCase() == item.email.toLowerCase()),
-            ) ||
-            await service.isDuplicate(item);
         if (!mounted || !sameUser()) return;
-        if (duplicate) {
-          final proceed = await showDialog<bool>(
-            context: context,
-            builder: (ctx) => AlertDialog(
-              title: const Text('Possible duplicate'),
-              content: const Text(
-                'This phone number or email already exists. Save another copy?',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Cancel'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx, true),
-                  child: const Text('Save anyway'),
-                ),
-              ],
-            ),
-          );
-          if (proceed != true || !mounted || !sameUser()) return;
-        }
-      }
-      if (item.deviceContactId.isEmpty ||
-          (item.hasSecondaryPerson && item.secondaryDeviceContactId.isEmpty)) {
+        if (!await confirmDuplicate(item) || !mounted || !sameUser()) return;
         final ids = await service.saveToDevice(item);
-        item = item.copyWith(
-          deviceContactId: ids.primaryId,
-          secondaryDeviceContactId: ids.secondaryId,
-        );
-        pending = item;
+        person.pending = item.copyWith(deviceContactId: ids.primaryId);
       }
       if (!sameUser()) {
-        notify('Phone contact saved. Sign back in to retry the app save.');
+        notify('Saved on your phone. Sign back in to finish the app save.');
         return;
       }
-      final id = await db.saveContact(item);
-      completed = true;
+      final pending = person.pending!;
+      final result = await db.saveScanContact(
+        pending,
+        scanId: scanIds[user.uid],
+      );
+      scanIds[user.uid] = result.scanId;
+      final saved = pending.copyWith(id: result.contactId);
+      person.saved = saved;
+      person.pending = null;
       if (!mounted || !sameUser()) return;
       if (connect) {
-        await showModalBottomSheet<void>(
-          context: context,
-          isScrollControlled: true,
-          backgroundColor: const Color(0xFF0C203B),
-          shape: const RoundedRectangleBorder(
-            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          builder: (_) =>
-              ConnectSheet(contact: item.copyWith(id: id).priorityContact),
-        );
+        await openConnection(saved);
       } else {
-        notify('Saved to phone and My Contacts.');
+        notify('${saved.name} saved to your phone and My Contacts.');
       }
+      if (mounted && peopleFields.length == 1) Navigator.of(context).pop();
     } on PartialDeviceContactSaveException catch (error) {
-      pending = item.copyWith(
-        deviceContactId: error.primaryId,
-        secondaryDeviceContactId: error.secondaryId,
-      );
+      if (error.primaryId.isNotEmpty) {
+        person.pending = item.copyWith(deviceContactId: error.primaryId);
+        notify('Saved on phone. Tap Retry app save.');
+      } else {
+        notify('Could not save the phone contact. Please retry.');
+      }
+    } catch (_) {
       notify(
-        error.primaryId.isNotEmpty
-            ? 'One person was saved on your phone. Tap Retry app save to finish the second person and My Contacts.'
-            : 'Could not save the phone contacts. Please retry.',
-      );
-    } catch (error) {
-      notify(
-        completed
+        person.saved != null
             ? 'Contact saved. Could not open connection options.'
-            : pending != null
-            ? 'Saved on phone. Retry saving in the app.'
-            : 'Could not complete save. Check Contacts permission and try again.',
+            : person.pending != null
+            ? 'Saved on your phone. Tap Retry app save.'
+            : 'Could not save. Check Contacts permission and try again.',
       );
     } finally {
-      if (mounted) {
-        if (completed) {
-          Navigator.of(context).pop();
-        } else {
-          setState(() => busy = false);
-        }
-      }
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -403,15 +397,19 @@ class _ReviewScreenState extends State<ReviewScreen> {
     required IconData icon,
     required TextEditingController controller,
     TextInputType? keyboardType,
+    TextCapitalization textCapitalization = TextCapitalization.none,
     int maxLines = 1,
+    VoidCallback? onChanged,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: TextField(
         controller: controller,
-        readOnly: busy || pending != null,
+        readOnly: locked,
         keyboardType: keyboardType,
+        textCapitalization: textCapitalization,
         maxLines: maxLines,
+        onChanged: onChanged == null ? null : (_) => onChanged(),
         decoration: InputDecoration(
           labelText: label,
           prefixIcon: Icon(icon, color: AppColors.textPrimary),
@@ -420,54 +418,101 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
   }
 
-  Widget buildPhoneField({
-    required String label,
-    required TextEditingController controller,
-    required bool isSecondary,
-  }) {
-    final countryIso = isSecondary ? secondaryCountryIso : primaryCountryIso;
-
+  Widget buildPhoneField(int personIndex) {
+    final person = peopleFields[personIndex];
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: TextField(
-        controller: controller,
-        readOnly: busy || pending != null,
+        controller: person.phoneController,
+        readOnly: locked,
         keyboardType: TextInputType.phone,
-        onChanged: (value) =>
-            updateCountryFromNumber(value, isSecondary: isSecondary),
+        onChanged: (value) => updateCountryFromNumber(value, personIndex),
         decoration: InputDecoration(
-          labelText: label,
-          prefixIcon: const Icon(
-            Icons.phone_outlined,
-            color: AppColors.textPrimary,
-          ),
-          prefix: CountryCodePicker(
-            key: ValueKey('$isSecondary-$countryIso'),
-            initialSelection: countryIso,
-            favorite: const ['+91', '+1', '+44'],
-            showCountryOnly: false,
-            showOnlyCountryWhenClosed: false,
-            alignLeft: false,
-            padding: EdgeInsets.zero,
-            onChanged: (country) {
-              setState(() {
-                if (isSecondary) {
-                  secondaryCountryIso = country.code ?? 'IN';
-                  secondaryDialCode = country.dialCode ?? '+91';
-                } else {
-                  primaryCountryIso = country.code ?? 'IN';
-                  primaryDialCode = country.dialCode ?? '+91';
-                }
-              });
-            },
+          labelText: 'Contact Number',
+          floatingLabelBehavior: FloatingLabelBehavior.always,
+          prefixIcon: IntrinsicWidth(
+            child: IgnorePointer(
+              ignoring: locked,
+              child: CountryCodePicker(
+                key: ValueKey('$personIndex-${person.countryIso}'),
+                initialSelection: person.countryIso,
+                favorite: const ['+91', '+1', '+44'],
+                showCountryOnly: false,
+                showOnlyCountryWhenClosed: false,
+                alignLeft: false,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                textStyle: const TextStyle(color: AppColors.textPrimary),
+                onChanged: (country) {
+                  setState(() {
+                    person.countryIso = country.code ?? 'IN';
+                    person.dialCode = country.dialCode ?? '+91';
+                  });
+                },
+              ),
+            ),
           ),
         ),
       ),
     );
   }
 
+  Widget buildPersonEditor(int index) {
+    final person = peopleFields[index];
+    final displayName = person.nameController.text.trim();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+      decoration: BoxDecoration(
+        border: Border.all(color: AppColors.glassBorder),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  displayName.isEmpty ? 'Person ${index + 1}' : displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (peopleFields.length > 1)
+                IconButton(
+                  tooltip: 'Remove person',
+                  onPressed: locked ? null : () => removePerson(index),
+                  icon: const Icon(Icons.close),
+                ),
+            ],
+          ),
+          buildField(
+            label: 'Full Name',
+            icon: Icons.person_outline,
+            controller: person.nameController,
+            textCapitalization: TextCapitalization.words,
+            onChanged: () => setState(() {}),
+          ),
+          buildPhoneField(index),
+          buildField(
+            label: 'Designation',
+            icon: Icons.work_outline,
+            controller: person.designationController,
+            textCapitalization: TextCapitalization.words,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final person = selected;
+    final invalidEmail = CardParser.invalidEmail(widget.card.rawText);
+    final next = peopleFields.indexWhere((p) => p.saved == null);
     return PopScope(
       canPop: !busy,
       child: Scaffold(
@@ -484,7 +529,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Business Card Preview
                   ClipRRect(
                     borderRadius: BorderRadius.circular(20),
                     child: Image.file(
@@ -499,9 +543,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       },
                     ),
                   ),
-
                   const SizedBox(height: 25),
-
                   const Text(
                     'Contact Details',
                     style: TextStyle(
@@ -510,10 +552,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       color: AppColors.textPrimary,
                     ),
                   ),
-
                   const SizedBox(height: 22),
-
-                  // Glass Form
                   Container(
                     padding: const EdgeInsets.all(18),
                     decoration: BoxDecoration(
@@ -523,102 +562,95 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     ),
                     child: Column(
                       children: [
-                        buildField(
-                          label: 'Full Name',
-                          icon: Icons.person_outline,
-                          controller: nameController,
-                        ),
-                        buildPhoneField(
-                          label: 'Contact Number',
-                          controller: phoneController,
-                          isSecondary: false,
-                        ),
-                        buildField(
-                          label: 'Designation',
-                          icon: Icons.work_outline,
-                          controller: designationController,
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 18),
-                          child: TextField(
-                            controller: secondaryNameController,
-                            readOnly: busy || pending != null,
-                            textCapitalization: TextCapitalization.words,
-                            onChanged: (_) {
-                              if (secondaryNameController.text.trim().isEmpty) {
-                                priorityPerson = 1;
-                              }
-                              setState(() {});
-                            },
-                            decoration: const InputDecoration(
-                              labelText: 'Full Name (optional)',
-                              prefixIcon: Icon(Icons.person_add_alt_1_outlined),
-                            ),
-                          ),
-                        ),
-                        if (secondaryNameController.text.trim().isNotEmpty)
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: ChoiceChip(
-                              label: Text(
-                                priorityPerson == 2
-                                    ? 'Priority'
-                                    : 'Set priority',
+                        if (peopleFields.length > 1) ...[
+                          Container(
+                            key: selectorKey,
+                            child: DropdownButtonFormField<int>(
+                              key: ObjectKey(person),
+                              initialValue: selectedIndex,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Select person',
+                                prefixIcon: Icon(Icons.people_outline),
                               ),
-                              selected: priorityPerson == 2,
-                              onSelected: busy || pending != null
+                              items: List.generate(peopleFields.length, (
+                                index,
+                              ) {
+                                final entry = peopleFields[index];
+                                final label = entry.label(index);
+                                return DropdownMenuItem<int>(
+                                  value: index,
+                                  child: Text(
+                                    entry.saved != null
+                                        ? '$label · Saved'
+                                        : entry.pending != null
+                                        ? '$label · Retry'
+                                        : label,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                );
+                              }),
+                              onChanged: busy
                                   ? null
-                                  : (_) => setState(
-                                      () => priorityPerson = priorityPerson == 2
-                                          ? 1
-                                          : 2,
-                                    ),
+                                  : (value) {
+                                      if (value != null) selectPerson(value);
+                                    },
                             ),
                           ),
-                        buildPhoneField(
-                          label: 'Contact Number',
-                          controller: secondaryPhoneController,
-                          isSecondary: true,
+                          const SizedBox(height: 18),
+                        ],
+                        KeyedSubtree(
+                          key: ObjectKey(person),
+                          child: buildPersonEditor(selectedIndex),
                         ),
-                        buildField(
-                          label: 'Designation',
-                          icon: Icons.work_outline,
-                          controller: secondaryDesignationController,
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: busy ? null : addPerson,
+                            icon: const Icon(Icons.person_add_alt_1_outlined),
+                            label: const Text('Add another person'),
+                          ),
                         ),
                         buildField(
                           label: 'Company',
                           icon: Icons.business_outlined,
-                          controller: companyController,
+                          controller: person.companyController,
+                          textCapitalization: TextCapitalization.words,
                         ),
+                        if (invalidEmail.isNotEmpty &&
+                            widget.card.email.isEmpty &&
+                            person.saved == null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 14),
+                            child: Text(
+                              'Check the printed email “$invalidEmail”. Enter a corrected address or leave it blank to save by phone.',
+                              style: const TextStyle(color: AppColors.accent),
+                            ),
+                          ),
                         buildField(
                           label: 'Email Address',
                           icon: Icons.email_outlined,
-                          controller: emailController,
+                          controller: person.emailController,
                           keyboardType: TextInputType.emailAddress,
                           maxLines: 2,
                         ),
-
                         buildField(
                           label: 'Website',
                           icon: Icons.language,
-                          controller: websiteController,
+                          controller: person.websiteController,
                           keyboardType: TextInputType.url,
                         ),
-
                         buildField(
                           label: 'Address',
                           icon: Icons.location_on_outlined,
-                          controller: addressController,
+                          controller: person.addressController,
                           keyboardType: TextInputType.multiline,
                           maxLines: 4,
                         ),
                       ],
                     ),
                   ),
-
                   const SizedBox(height: 20),
-
-                  // Original OCR Text
                   ExpansionTile(
                     title: const Text('View Scanned Text'),
                     children: [
@@ -628,22 +660,73 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 25),
-
                   if (busy)
                     const Center(
                       child: CircularProgressIndicator(color: AppColors.accent),
                     )
-                  else if (pending != null) ...[
-                    const Text(
-                      'Saved on your phone. Retry before leaving to add it to My Contacts and history.',
+                  else if (person.pending != null) ...[
+                    Text(
+                      '${person.pending!.name} is on your phone. Finish saving to My Contacts.',
                     ),
                     ElevatedButton(
-                      onPressed: () => save(wantConnect),
+                      onPressed: () => save(person.wantConnect),
                       child: const Text('Retry app save'),
                     ),
+                  ] else if (person.saved != null) ...[
+                    Text(
+                      '${person.saved!.name} saved',
+                      style: const TextStyle(
+                        color: AppColors.accent,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (next >= 0)
+                      ElevatedButton.icon(
+                        icon: const Icon(Icons.person_outline),
+                        label: Text(
+                          'Review ${peopleFields[next].label(next)}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onPressed: () {
+                          selectPerson(next);
+                          final target = selectorKey.currentContext;
+                          if (target != null) {
+                            Scrollable.ensureVisible(
+                              target,
+                              duration: const Duration(milliseconds: 250),
+                            );
+                          }
+                        },
+                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextButton(
+                            onPressed: () => openConnection(person.saved!),
+                            child: const Text('Connect'),
+                          ),
+                        ),
+                        Expanded(
+                          child: TextButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Text('Done'),
+                          ),
+                        ),
+                      ],
+                    ),
                   ] else ...[
+                    if (peopleFields.length > 1)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          'Saving only ${person.label(selectedIndex)}',
+                          style: const TextStyle(
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
                     Row(
                       children: [
                         Expanded(
@@ -686,5 +769,44 @@ class _ReviewScreenState extends State<ReviewScreen> {
         ),
       ),
     );
+  }
+}
+
+class _ReviewPersonFields {
+  _ReviewPersonFields(CardPerson person, CardModel card)
+    : nameController = TextEditingController(text: person.name),
+      phoneController = TextEditingController(text: person.phone),
+      designationController = TextEditingController(text: person.designation),
+      companyController = TextEditingController(text: card.company),
+      emailController = TextEditingController(text: card.email),
+      websiteController = TextEditingController(text: card.website),
+      addressController = TextEditingController(text: card.address);
+
+  String label(int index) {
+    final name = nameController.text.trim();
+    return name.isEmpty ? 'Person ${index + 1}' : name;
+  }
+
+  ContactModel? pending;
+  ContactModel? saved;
+  bool wantConnect = false;
+  final TextEditingController companyController;
+  final TextEditingController emailController;
+  final TextEditingController websiteController;
+  final TextEditingController addressController;
+  final TextEditingController nameController;
+  final TextEditingController phoneController;
+  final TextEditingController designationController;
+  String countryIso = 'IN';
+  String dialCode = '+91';
+
+  void dispose() {
+    nameController.dispose();
+    phoneController.dispose();
+    designationController.dispose();
+    companyController.dispose();
+    emailController.dispose();
+    websiteController.dispose();
+    addressController.dispose();
   }
 }
