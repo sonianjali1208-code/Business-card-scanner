@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
@@ -15,7 +17,7 @@ class ContactsDatabase {
     final databasePath = await getDatabasesPath();
     return openDatabase(
       p.join(databasePath, 'business_contacts.db'),
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE contacts (
@@ -46,6 +48,7 @@ class ContactsDatabase {
         await _createIndexes(db);
         await _createHistory(db);
         await _indexHistory(db);
+        await _createProfiles(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -77,8 +80,59 @@ class ContactsDatabase {
           ''');
           await _indexHistory(db);
         }
+        if (oldVersion < 4) {
+          await _createProfiles(db);
+        }
       },
     );
+  }
+
+  Future<void> _createProfiles(DatabaseExecutor db) => db.execute('''
+    CREATE TABLE IF NOT EXISTS local_profiles (
+      userId TEXT PRIMARY KEY NOT NULL,
+      phone TEXT NOT NULL DEFAULT '',
+      company TEXT NOT NULL DEFAULT '',
+      designation TEXT NOT NULL DEFAULT '',
+      photo BLOB
+    )
+  ''');
+
+  Future<LocalProfile> getProfile(String userId) async {
+    final db = await database;
+    final rows = await db.query(
+      'local_profiles',
+      where: 'userId = ?',
+      whereArgs: [userId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return const LocalProfile();
+    final row = rows.single;
+    return LocalProfile(
+      phone: row['phone'] as String,
+      company: row['company'] as String,
+      designation: row['designation'] as String,
+      photo: row['photo'] as Uint8List?,
+    );
+  }
+
+  Future<void> saveProfile(String userId, LocalProfile profile) async {
+    final db = await database;
+    await db.insert('local_profiles', {
+      'userId': userId,
+      'phone': profile.phone,
+      'company': profile.company,
+      'designation': profile.designation,
+      'photo': profile.photo,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<int> getScanCount(String userId) async {
+    final db = await database;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) FROM scan_history WHERE userId = ?',
+      [userId],
+    );
+    return Sqflite.firstIntValue(rows) ?? 0;
   }
 
   Future<void> _indexHistory(DatabaseExecutor db) async {
@@ -285,6 +339,20 @@ class ContactsDatabase {
     );
     return Sqflite.firstIntValue(rows) ?? 0;
   }
+}
+
+class LocalProfile {
+  const LocalProfile({
+    this.phone = '',
+    this.company = '',
+    this.designation = '',
+    this.photo,
+  });
+
+  final String phone;
+  final String company;
+  final String designation;
+  final Uint8List? photo;
 }
 
 class ScanEntry {

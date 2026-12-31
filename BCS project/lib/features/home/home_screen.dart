@@ -4,6 +4,8 @@ import '../../core/theme/app_colors.dart';
 import '../../shared/widgets/company_logo.dart';
 import '../../shared/widgets/scanner_logo.dart';
 import '../auth/auth_service.dart';
+import '../contacts/contacts_database.dart';
+import '../profile/profile_screen.dart';
 import '../history/history_screen.dart';
 import '../scanner/image_service.dart';
 import '../scanner/ocr_service.dart';
@@ -31,6 +33,46 @@ class _HomeScreenState extends State<HomeScreen> {
   final AiCardExtractor aiCardExtractor = AiCardExtractor();
 
   bool isScanning = false;
+  LocalProfile? _profile;
+  int _profileRequest = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshProfile();
+  }
+
+  Future<void> _refreshProfile() async {
+    final uid = authService.currentUser?.uid;
+    final request = ++_profileRequest;
+    if (uid == null) return;
+    try {
+      final data = await ContactsDatabase.instance.getProfile(uid);
+      if (mounted &&
+          request == _profileRequest &&
+          authService.currentUser?.uid == uid) {
+        setState(() => _profile = data);
+      }
+    } catch (_) {
+      // Keep the initial visible if the local photo is unavailable.
+      if (mounted && request == _profileRequest) {
+        setState(() => _profile = null);
+      }
+    }
+  }
+
+  Future<void> openProfile() async {
+    final user = authService.currentUser;
+    if (isScanning || selectedIndex != 0 || user == null) return;
+    setState(() => selectedIndex = 3);
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ProfileScreen(user: user)),
+    );
+    if (!mounted) return;
+    setState(() => selectedIndex = 0);
+    await _refreshProfile();
+  }
 
   String get userName {
     final name = authService.currentUser?.displayName;
@@ -249,15 +291,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 // User Greeting
                 Row(
                   children: [
-                    CircleAvatar(
-                      radius: 25,
-                      backgroundColor: AppColors.primary,
-                      child: Text(
-                        userName.characters.first.toUpperCase(),
-                        style: const TextStyle(
-                          color: AppColors.buttonText,
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
+                    Tooltip(
+                      message: 'Open profile',
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: isScanning ? null : openProfile,
+                        child: ProfileAvatar(
+                          name: userName,
+                          photo: _profile?.photo,
+                          radius: 25,
                         ),
                       ),
                     ),
@@ -383,7 +425,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 } else if (index == 2) {
                   openHistory();
                 } else if (index == 3) {
-                  showMessage('Profile coming soon');
+                  openProfile();
                 }
               },
         items: const [
