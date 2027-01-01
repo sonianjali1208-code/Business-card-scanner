@@ -46,3 +46,18 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Per-environment Firebase configuration for new checkouts
+/android/app/google-services.json
+/lib/firebase_options.dart
+/firebase.json
+/.firebaserc
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.apk
+*.aab
+*.zip

@@ -1,3 +1,6 @@
+import groovy.json.JsonSlurper
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // START: FlutterFire Configuration
@@ -5,6 +8,28 @@ plugins {
     // END: FlutterFire Configuration
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val signing = Properties()
+val signingFile = rootProject.file("key.properties")
+if (signingFile.isFile) signingFile.inputStream().use { signing.load(it) }
+
+val verifyCompanyRelease = tasks.register("verifyCompanyRelease") {
+    val config = file("google-services.json")
+    val expected = signing.getProperty("firebaseProjectId")
+    doLast {
+        check(!expected.isNullOrBlank() && expected != "replace-me") {
+            "Set the company Firebase project ID and release signing in android/key.properties. See HANDOVER.md."
+        }
+        val json = JsonSlurper().parse(config) as Map<*, *>
+        val project = json["project_info"] as Map<*, *>
+        check(project["project_id"] == expected) {
+            "Firebase project does not match the intended release project. See HANDOVER.md."
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(verifyCompanyRelease)
 }
 
 android {
@@ -32,11 +57,18 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        create("companyRelease") {
+            storeFile = signing.getProperty("storeFile")?.let { file(it) }
+            storePassword = signing.getProperty("storePassword")
+            keyAlias = signing.getProperty("keyAlias")
+            keyPassword = signing.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("companyRelease")
         }
     }
 }

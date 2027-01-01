@@ -84,13 +84,12 @@ void main() {
     expect(chunks.map((p) => p.text), ['MIRA SHAH', 'ARUN ROY']);
   });
   test('single column preserves ML Kit order and contact details', () {
-    const text =
-        'Raghuraj Singh,CEO\n+91 8982430900\nAparna Patel, ED\n+917007627739';
+    const text = 'Mira Shah,CEO\n+91 9876543210\nArun Roy, ED\n+919123456789';
     expect(CardLayout.readingOrder([fragments.first], text), text);
     final result = CardParser.parse(text);
     expect(result.people.map((p) => p.phone), [
-      '+91 8982430900',
-      '+917007627739',
+      '+91 9876543210',
+      '+919123456789',
     ]);
   });
   test('US address and site without a separator', () {

@@ -1,0 +1,6 @@
+# Copy to android/key.properties privately. Use forward slashes on Windows.
+firebaseProjectId=replace-me
+storeFile=/absolute/path/to/company-upload.jks
+storePassword=replace-me
+keyAlias=replace-me
+keyPassword=replace-me

@@ -13,7 +13,6 @@ import '../contacts/contact_service.dart';
 import '../contacts/contacts_database.dart';
 import '../contacts/connect_sheet.dart';
 import 'card_model.dart';
-import 'card_parser.dart';
 
 class ReviewScreen extends StatefulWidget {
   final CardModel card;
@@ -570,7 +569,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
       textStyle: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
       elevation: 0,
     );
-    final invalidEmail = CardParser.invalidEmail(widget.card.rawText);
     final next = peopleFields.indexWhere((p) => p.saved == null);
     return PopScope(
       canPop: !busy,
@@ -685,16 +683,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
                           controller: person.companyController,
                           textCapitalization: TextCapitalization.words,
                         ),
-                        if (invalidEmail.isNotEmpty &&
-                            person.emailController.text.isEmpty &&
-                            person.saved == null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 14),
-                            child: Text(
-                              'Check the printed email “$invalidEmail”. Enter a corrected address or leave it blank to save by phone.',
-                              style: const TextStyle(color: AppColors.accent),
-                            ),
-                          ),
                         if (!locked &&
                             widget.card.emailOptions.isNotEmpty &&
                             (peopleFields.length > 1 ||

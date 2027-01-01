@@ -36,7 +36,11 @@ class AiCardExtraction {
 }
 
 class AiCardExtractor {
-  static const modelName = 'gemini-3.5-flash-lite';
+  static const enabled = bool.fromEnvironment('ENABLE_GEMINI');
+  static const modelName = String.fromEnvironment(
+    'GEMINI_MODEL',
+    defaultValue: 'gemini-3.5-flash-lite',
+  );
 
   Future<bool> verify() async {
     final sample = await extractFromText(
@@ -110,6 +114,7 @@ class AiCardExtractor {
   );
 
   Future<AiCardExtraction> extractFromText(String ocrText) async {
+    if (!enabled) throw StateError('Gemini is disabled in this build.');
     if (ocrText.trim().isEmpty) {
       throw const FormatException('No scanned text was provided.');
     }

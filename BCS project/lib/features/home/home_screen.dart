@@ -12,11 +12,10 @@ import '../history/history_screen.dart';
 import '../scanner/image_service.dart';
 import '../scanner/card_image_editor.dart';
 import '../scanner/ocr_service.dart';
-import '../scanner/card_parser.dart';
+import '../scanner/card_scan_service.dart';
 import '../scanner/review_screen.dart';
 import '../contacts/my_contacts_screen.dart';
 import '../scanner/ai_card_extractor.dart';
-import '../scanner/card_model.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -39,7 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool checkingGemini = false;
 
   Future<void> checkGemini() async {
-    if (checkingGemini || isScanning) return;
+    if (!AiCardExtractor.enabled || checkingGemini || isScanning) return;
     setState(() => checkingGemini = true);
     String result;
     try {
@@ -239,42 +238,41 @@ class _HomeScreenState extends State<HomeScreen> {
         return;
       }
 
-      AiCardExtraction? aiResult;
-      String scanStatus;
-      try {
-        aiResult = await aiCardExtractor.extractFromText(extractedText);
-        scanStatus = aiResult.people.isEmpty
-            ? 'Gemini returned no people. Check local results.'
-            : 'Gemini responded · ${aiResult.people.length} detected';
-      } catch (error) {
-        scanStatus = 'Local scan · ${AiCardExtractor.failureReason(error)}';
-      }
+      final allowCloud =
+          AiCardExtractor.enabled &&
+          await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Use Gemini for this card?'),
+                  content: const Text(
+                    'Gemini sends the scanned text, including contact details, '
+                    'to Google. Only continue if you have permission to share it.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Send to Gemini'),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Keep on device'),
+                    ),
+                  ],
+                ),
+              ) ==
+              true;
       if (!mounted) return;
-
-      final card = CardParser.parse(
-        extractedText,
-        suggestions:
-            aiResult?.people.map(
-              (person) => CardPerson(
-                name: person.name,
-                phone: person.phone,
-                designation: person.designation,
-                email: person.email,
-              ),
-            ) ??
-            const <CardPerson>[],
-        companyHint: aiResult?.company ?? '',
-        websiteHint: aiResult?.website ?? '',
-        addressHint: aiResult?.address ?? '',
-      );
+      final result = await CardScanService(aiCardExtractor)
+          .parse(extractedText, allowCloud: allowCloud);
+      if (!mounted) return;
 
       await Navigator.push(
         context,
         MaterialPageRoute(
           builder: (context) => ReviewScreen(
-            card: card,
+            card: result.card,
             imagePath: scanPath,
-            scanStatus: scanStatus,
+            scanStatus: result.status,
           ),
         ),
       );
@@ -431,17 +429,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 _scanButton(fromCamera: false),
 
-                Center(
-                  child: TextButton.icon(
-                    onPressed: checkingGemini || isScanning
-                        ? null
-                        : checkGemini,
-                    icon: const Icon(Icons.auto_awesome_outlined, size: 18),
-                    label: Text(
-                      checkingGemini ? 'Checking Gemini…' : 'Check Gemini',
+                if (AiCardExtractor.enabled)
+                  Center(
+                    child: TextButton.icon(
+                      onPressed: checkingGemini || isScanning
+                          ? null
+                          : checkGemini,
+                      icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                      label: Text(
+                        checkingGemini ? 'Checking Gemini…' : 'Check Gemini',
+                      ),
                     ),
                   ),
-                ),
                 const SizedBox(height: 12),
 
                 if (isScanning)
