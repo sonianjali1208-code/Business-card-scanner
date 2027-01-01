@@ -1,9 +1,11 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
+
 import 'firebase_options.dart';
 import 'core/theme/app_theme.dart';
 import 'features/splash/splash_screen.dart';
@@ -13,18 +15,16 @@ import 'features/home/home_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform
-    );
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
-
+  const debugToken = String.fromEnvironment('APP_CHECK_DEBUG_TOKEN');
   await FirebaseAppCheck.instance.activate(
-  providerAndroid: kDebugMode
-      ? const AndroidDebugProvider(
-          debugToken: String.fromEnvironment('APP_CHECK_DEBUG_TOKEN'),
-        )
-      : const AndroidPlayIntegrityProvider(),
-);
+    providerAndroid: kDebugMode
+        ? const AndroidDebugProvider(
+            debugToken: debugToken == '' ? null : debugToken,
+          )
+        : const AndroidPlayIntegrityProvider(),
+  );
 
   runApp(const MyApp());
 }

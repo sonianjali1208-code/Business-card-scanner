@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../shared/widgets/country_phone_field.dart';
 import 'contact_model.dart';
 import 'contacts_database.dart';
 import 'connection_service.dart';
@@ -134,12 +135,14 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
     final name = TextEditingController(text: contact.name);
     final company = TextEditingController(text: contact.company);
     final designation = TextEditingController(text: contact.designation);
-    final phone = TextEditingController(text: contact.phone);
+    final phone = DialNumber(contact.phone);
+    final alternatePhone = DialNumber(contact.alternatePhone);
+    final landline = DialNumber(contact.landline);
     final secondaryName = TextEditingController(text: contact.secondaryName);
     final secondaryDesignation = TextEditingController(
       text: contact.secondaryDesignation,
     );
-    final secondaryPhone = TextEditingController(text: contact.secondaryPhone);
+    final secondaryPhone = DialNumber(contact.secondaryPhone);
     final email = TextEditingController(text: contact.email);
     final website = TextEditingController(text: contact.website);
     final address = TextEditingController(text: contact.address);
@@ -161,7 +164,12 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                   _editField(name, 'Full Name'),
                   _editField(company, 'Company'),
                   _editField(designation, 'Designation'),
-                  _editField(phone, 'Phone', keyboardType: TextInputType.phone),
+                  CountryPhoneField(number: phone, label: 'Primary mobile'),
+                  CountryPhoneField(
+                    number: alternatePhone,
+                    label: 'Second mobile',
+                  ),
+                  CountryPhoneField(number: landline, label: 'Landline'),
                   const SizedBox(height: 4),
                   const Align(
                     alignment: Alignment.centerLeft,
@@ -173,10 +181,9 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                     onChanged: () => setDialogState(() {}),
                   ),
                   _editField(secondaryDesignation, 'Second Designation'),
-                  _editField(
-                    secondaryPhone,
-                    'Second Phone',
-                    keyboardType: TextInputType.phone,
+                  CountryPhoneField(
+                    number: secondaryPhone,
+                    label: 'Second Phone',
                   ),
                   if (secondaryName.text.trim().isNotEmpty) ...[
                     const Align(
@@ -226,8 +233,24 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
           ),
           FilledButton(
             onPressed: () {
+              if ([
+                phone,
+                alternatePhone,
+                landline,
+                secondaryPhone,
+              ].any((n) => !n.valid && n.changed)) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  const SnackBar(
+                    content: Text('Check the country codes and phone numbers.'),
+                  ),
+                );
+                return;
+              }
               if (name.text.trim().isEmpty ||
-                  (phone.text.trim().isEmpty && email.text.trim().isEmpty)) {
+                  (phone.text.trim().isEmpty &&
+                      alternatePhone.text.trim().isEmpty &&
+                      landline.text.trim().isEmpty &&
+                      email.text.trim().isEmpty)) {
                 ScaffoldMessenger.of(dialogContext).showSnackBar(
                   const SnackBar(
                     content: Text('Enter a name and a phone number or email.'),
@@ -264,10 +287,16 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
             name: name.text.trim(),
             company: company.text.trim(),
             designation: designation.text.trim(),
-            phone: phone.text.trim(),
+            phone: phone.text.trim().isEmpty
+                ? alternatePhone.edited
+                : phone.edited,
+            alternatePhone: phone.text.trim().isEmpty
+                ? ''
+                : alternatePhone.edited,
+            landline: landline.edited,
             secondaryName: secondaryName.text.trim(),
             secondaryDesignation: secondaryDesignation.text.trim(),
-            secondaryPhone: secondaryPhone.text.trim(),
+            secondaryPhone: secondaryPhone.edited,
             priorityPerson: priorityPerson,
             email: email.text.trim(),
             website: website.text.trim(),
@@ -290,6 +319,8 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
       company,
       designation,
       phone,
+      alternatePhone,
+      landline,
       secondaryName,
       secondaryDesignation,
       secondaryPhone,
@@ -434,6 +465,16 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                 _detailLine(Icons.phone_outlined, contact.secondaryPhone),
               ] else
                 _detailLine(Icons.phone_outlined, contact.phone),
+              if (contact.alternatePhone.isNotEmpty)
+                _detailLine(
+                  Icons.phone_android,
+                  'Second mobile · ${contact.alternatePhone}',
+                ),
+              if (contact.landline.isNotEmpty)
+                _detailLine(
+                  Icons.phone_outlined,
+                  'Landline · ${contact.landline}',
+                ),
               _detailLine(Icons.email_outlined, contact.email),
               _detailLine(Icons.language_outlined, contact.website),
               _detailLine(Icons.location_on_outlined, contact.address),
@@ -454,6 +495,28 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
                       ),
                       icon: const Icon(Icons.call_outlined),
                       label: const Text('Call'),
+                    ),
+                  if (priorityContact.alternatePhone.isNotEmpty)
+                    OutlinedButton.icon(
+                      onPressed: () => _runConnection(
+                        'phone',
+                        () => _connectionService.makeCall(
+                          priorityContact.alternatePhone,
+                        ),
+                      ),
+                      icon: const Icon(Icons.phone_android),
+                      label: const Text('Call mobile 2'),
+                    ),
+                  if (priorityContact.landline.isNotEmpty)
+                    OutlinedButton.icon(
+                      onPressed: () => _runConnection(
+                        'phone',
+                        () => _connectionService.makeCall(
+                          priorityContact.landline,
+                        ),
+                      ),
+                      icon: const Icon(Icons.phone_outlined),
+                      label: const Text('Call landline'),
                     ),
                   if (priorityContact.phone.isNotEmpty)
                     OutlinedButton.icon(
@@ -529,7 +592,9 @@ class _MyContactsScreenState extends State<MyContactsScreen> {
       contact.company,
       contact.priorityDesignation,
       if (contact.hasSecondaryPerson) '2 people',
-      contact.priorityPhone,
+      contact.priorityPhone.isNotEmpty
+          ? contact.priorityPhone
+          : contact.landline,
     ].where((value) => value.trim().isNotEmpty).join(' • ');
     return Container(
       margin: const EdgeInsets.only(bottom: 12),

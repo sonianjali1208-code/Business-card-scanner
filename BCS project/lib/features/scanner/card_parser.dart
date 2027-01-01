@@ -1,9 +1,12 @@
 import 'card_model.dart';
+import 'card_numbers.dart';
 
 class CardParser {
   static final emailRegex = RegExp(r'[^\s@]+@[^\s@]+');
   // Phone detection
-  static final RegExp phoneRegex = RegExp(r'\+?\d[\d ().-]{7,}\d');
+  static final RegExp phoneRegex = RegExp(
+    r'(?:\+\d[\d ().-]{6,}\d|\d[\d ().-]{7,}\d)',
+  );
 
   // Website detection
   static final RegExp websiteRegex = RegExp(
@@ -16,7 +19,8 @@ class CardParser {
 
   // Job titles
   static final RegExp designationRegex = RegExp(
-    r'\b(executive director|general manager|manager|director|founder|co-founder|ceo|ed(?=$|[,|)])|cto|cfo|coo|'
+    r'\b(chief (?:executive|operating|financial|technology|marketing|information) officer|'
+    r'executive director|general manager|manager|director|founder|co-founder|ceo|ed(?=$|[,|)])|cto|cfo|coo|'
     r'developer|engineer|designer|consultant|executive|'
     r'president|owner|partner|head|officer|chairman|'
     r'chairperson|secretary|professor|architect|'
@@ -79,7 +83,7 @@ class CardParser {
     r'ideate|incubate|startups|'
     r'innovation|quality|best|'
     r'since|established|certified|'
-    r'contact us|follow us|'
+    r'contact us|follow us|call now|call us|'
     r'www|email|phone|mobile|'
     r'website|telephone|fax)\b',
     caseSensitive: false,
@@ -111,6 +115,8 @@ class CardParser {
   static String _phone(String line) {
     final numbers = phoneRegex.allMatches(line).map((m) => m[0]!).where((n) {
       final length = n.replaceAll(RegExp(r'\D'), '').length;
+      if (n.startsWith('+')) return length >= 8 && length <= 15;
+      if (n.startsWith('00')) return length >= 10 && length <= 17;
       return length >= 10 && length <= 15;
     }).toList();
     return numbers.length == 1 ? numbers.single : '';
@@ -135,12 +141,152 @@ class CardParser {
         unicode: true,
       ).hasMatch(value);
 
-  // Only take a number from the name line or the immediately following
-  // phone line. Never distribute a list of numbers by global position.
+  static Map<String, String> _emails(String text) {
+    final found = <String, String>{};
+    for (final match in _emailToken.allMatches(text)) {
+      final token = match[0]!.replaceFirst(RegExp(r'\.+$'), '');
+      if (_validEmail.hasMatch(token)) {
+        found.putIfAbsent(token.toLowerCase(), () => token);
+      }
+    }
+    return found;
+  }
+
+  static String _withoutEmail(String line) => !line.contains('@')
+      ? line
+      : line
+            .replaceAll(_emailToken, '')
+            .replaceFirst(
+              RegExp(
+                r'(?:\be-?mail|\bmail|\be)\s*[:.-]?\s*$',
+                caseSensitive: false,
+              ),
+              '',
+            )
+            .trim();
+
+  // Match by name first. A block or AI hint can resolve a non-name alias,
+  // but never invent an address or distribute a shared inbox by position.
+  static void _assignEmails(
+    List<CardPerson> people,
+    List<String> lines,
+    Map<String, String> emails,
+    Iterable<CardPerson> suggestions,
+  ) {
+    if (emails.isEmpty || people.isEmpty) return;
+    final blocks = <String, Set<int>>{};
+    int? owner;
+    for (final line in lines) {
+      final header = _key(_withoutEmail(line));
+      final names = [
+        for (var i = 0; i < people.length; i++)
+          if (header.contains(_key(people[i].name))) i,
+      ];
+      if (names.isNotEmpty) owner = names.length == 1 ? names.single : null;
+      final onLine = _emails(line);
+      if (owner != null) {
+        for (final address in onLine.keys) {
+          (blocks[address] ??= {}).add(owner);
+        }
+      }
+      if (names.isEmpty &&
+          onLine.isEmpty &&
+          _phone(line).isEmpty &&
+          !designationRegex.hasMatch(line)) {
+        owner = null;
+      }
+    }
+    final choices = <int, Map<String, int>>{};
+    for (final entry in emails.entries) {
+      final local = entry.key.split('@').first.split('+').first;
+      if (people.length > 1 &&
+          RegExp(
+            r'^(info|admin|support|office|sales|contact|hello|enquiry|enquiries|team|help|mail|hr|reception|business|marketing|accounts|service|connect|care)([._-]|$)',
+          ).hasMatch(local)) {
+        continue;
+      }
+      final alias = local.replaceAll(RegExp(r'[^a-z]'), '');
+      final named = <int>{};
+      final hinted = <int>{};
+      for (var i = 0; i < people.length; i++) {
+        final name = _key(people[i].name);
+        final words = people[i].name
+            .toLowerCase()
+            .split(RegExp(r'\s+'))
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (words.isNotEmpty &&
+            (alias == name ||
+                words.any((w) => w.length >= 3 && alias == w) ||
+                alias == words.first[0] + words.last ||
+                alias == words.first + words.last[0] ||
+                alias == words.last + words.first)) {
+          named.add(i);
+        }
+        if (suggestions.any(
+          (p) =>
+              _key(p.name) == name && p.email.trim().toLowerCase() == entry.key,
+        )) {
+          hinted.add(i);
+        }
+      }
+      final nearby = blocks[entry.key] ?? <int>{};
+      final int index;
+      final int score;
+      if (named.length == 1) {
+        index = named.single;
+        score = 4;
+      } else if (hinted.length == 1) {
+        index = hinted.single;
+        score = 3;
+      } else if (nearby.length == 1 &&
+          blocks.values.where((set) => set.contains(nearby.single)).length ==
+              1) {
+        index = nearby.single;
+        score = 2;
+      } else if (people.length == 1 && emails.length == 1) {
+        index = 0;
+        score = 1;
+      } else {
+        continue;
+      }
+      (choices[index] ??= {})[entry.value] = score;
+    }
+    for (final entry in choices.entries) {
+      final best = entry.value.values.reduce((a, b) => a > b ? a : b);
+      final matches = entry.value.keys.where((k) => entry.value[k] == best);
+      if (matches.length != 1) continue;
+      final p = people[entry.key];
+      people[entry.key] = CardPerson(
+        name: p.name,
+        phone: p.phone,
+        designation: p.designation,
+        email: matches.single,
+      );
+    }
+  }
+
+  // Normalize a phone line only if there is one complete number. Small
+  // stray prefixes before +country are often handset icons read as text.
+  static String _cleanPhoneLine(String line) {
+    final phone = _phone(line);
+    if (phone.isEmpty) return line;
+    final rest = line.replaceFirst(phone, '').trim();
+    if (RegExp(r'^[^\p{L}\d]*$', unicode: true).hasMatch(rest) ||
+        (phone.startsWith('+') &&
+            line.endsWith(phone) &&
+            RegExp(r'^[a-zA-Z][.:…-]{0,2}$').hasMatch(rest))) {
+      return phone;
+    }
+    return line;
+  }
+
+  // Collect direct matches first. OCR can also return a separate row of
+  // numbers for multiple people, which is resolved after all names are known.
   static List<CardPerson> _people(List<String> lines) {
     final found = <CardPerson>[];
     for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
+      final line = _withoutEmail(lines[i]);
       final inlinePhone = _phone(line);
       final header =
           (inlinePhone.isEmpty ? line : line.replaceFirst(inlinePhone, ''))
@@ -148,7 +294,7 @@ class CardParser {
                 RegExp(r'^(?:Mr|Mrs|Ms|Dr|Prof)\.?\s+', caseSensitive: false),
                 '',
               )
-              .replaceFirst(RegExp(r'[\s|:–—-]+$'), '')
+              .replaceFirst(RegExp(r'[\s,|:–—-]+$'), '')
               .trim();
       var name = header;
       var title = '';
@@ -174,25 +320,75 @@ class CardParser {
           lines[next].length <= 60) {
         title = lines[next++];
       }
+      final adjacentEmail =
+          next < lines.length &&
+          _emails(lines[next]).isNotEmpty &&
+          (_withoutEmail(lines[next]).isEmpty ||
+              _phone(lines[next]).isNotEmpty);
+      if (adjacentEmail && _withoutEmail(lines[next]).isEmpty) next++;
       var number = inlinePhone;
       if (number.isEmpty && next < lines.length) {
-        final candidate = lines[next];
+        final candidate = _withoutEmail(lines[next]);
         final phone = _phone(candidate);
         if (phone.isNotEmpty &&
             RegExp(
               r'^(?:(?:mob(?:ile)?|tel|phone|contact|cell|m|t)(?:\s*no)?)?[\s:.()|+-]*$',
               caseSensitive: false,
             ).hasMatch(candidate.replaceFirst(phone, '').trim())) {
-          number = phone;
+          final startsPhoneList =
+              found.any((p) => p.phone.isEmpty) &&
+              next + 1 < lines.length &&
+              _phone(lines[next + 1]).isNotEmpty &&
+              !_possibleName(
+                lines[next + 1]
+                    .replaceFirst(_phone(lines[next + 1]), '')
+                    .trim(),
+              );
+          if (!startsPhoneList) number = phone;
         }
       }
-      if (title.isEmpty && number.isEmpty) continue;
+      if (title.isEmpty &&
+          number.isEmpty &&
+          !adjacentEmail &&
+          _emails(lines[i]).isEmpty) {
+        continue;
+      }
       if (found.any((p) => _key(p.name) == _key(name) && p.phone == number)) {
         continue;
       }
       found.add(CardPerson(name: name, designation: title, phone: number));
     }
     return found;
+  }
+
+  // Fill once during parsing, never on a rebuild or after a manual edit.
+  // A single remaining number must not be copied onto several people.
+  static void _prefillMobiles(List<CardPerson> people, List<String> phones) {
+    if (people.isEmpty || phones.isEmpty) return;
+    final used = {
+      for (final p in people)
+        if (p.phone.isNotEmpty) CardNumbers.key(p.phone),
+    };
+    final unassigned = phones
+        .where((n) => !used.contains(CardNumbers.key(n)))
+        .toList();
+    final missing = [
+      for (var i = 0; i < people.length; i++)
+        if (people[i].phone.isEmpty) i,
+    ];
+    if (missing.isEmpty || unassigned.isEmpty) return;
+    if (people.length > 1 && unassigned.length != missing.length) return;
+    // CardLayout orders the columns before extraction. Keep any explicit
+    // matches and use that reading order only for the unpaired remainder.
+    for (var i = 0; i < missing.length; i++) {
+      final person = people[missing[i]];
+      people[missing[i]] = CardPerson(
+        name: person.name,
+        designation: person.designation,
+        phone: unassigned[i],
+        email: person.email,
+      );
+    }
   }
 
   static CardModel parse(
@@ -202,25 +398,39 @@ class CardParser {
     String websiteHint = '',
     String addressHint = '',
   }) {
-    final lines = text
+    final rawLines = text
+        .replaceAllMapped(
+          RegExp(
+            r'(^|\n)((?:\+91[ \t]*)?[6-9]\d{4})[ \t]*\r?\n[ \t]*(\d{5})(?=[ \t]*(?:\r?\n|$))',
+          ),
+          (m) => '${m[1]}${m[2]} ${m[3]}',
+        )
+        .replaceAllMapped(
+          RegExp(r'(\+\d{1,3})[ \t]*\r?\n[ \t]*(?=\d[\d .()-]{7,}\d)'),
+          (m) => '${m[1]} ',
+        )
         .split('\n')
+        .expand(
+          (line) => line.split(
+            RegExp(r'\s*[|│]\s*(?=(?:https?://|www\.))', caseSensitive: false),
+          ),
+        )
         .map((line) => line.trim())
         .map((line) => line.replaceAll(RegExp(r'\s+'), ' '))
+        .map(_cleanPhoneLine)
+        .where(
+          (line) => !RegExp(r'^[☎☏📞✆📱|│]+$', unicode: true).hasMatch(line),
+        )
         .where((line) => line.isNotEmpty)
         .toList();
 
-    final emails = _emailToken
-        .allMatches(text)
-        .map((m) => m[0]!.replaceFirst(RegExp(r'\.+$'), ''))
-        .where(_validEmail.hasMatch)
-        .toSet();
-    final email = emails.length == 1 ? emails.single : '';
+    final extracted = CardNumbers(rawLines, phoneRegex);
+    final lines = extracted.lines;
+    final emails = _emails(text);
+    final email = emails.length == 1 ? emails.values.single : '';
     final people = _people(lines);
     final source = _key(text);
-    final numbers = lines
-        .expand((line) => phoneRegex.allMatches(line))
-        .map((m) => m[0]!)
-        .toSet();
+    final numbers = extracted.mobiles.values;
     // Match by name, never by the position of a model result. Keep directly
     // paired numbers even when suggestions arrive in a different order.
     for (final suggestion in suggestions) {
@@ -245,7 +455,10 @@ class CardParser {
           )
           .toList();
       final phoneAvailable =
-          matched.length == 1 && !people.any((p) => p.phone == matched.single);
+          matched.length == 1 &&
+          !people.any(
+            (p) => CardNumbers.key(p.phone) == CardNumbers.key(matched.single),
+          );
       final title = _key(suggestion.designation);
       final validTitle =
           title.isNotEmpty &&
@@ -256,6 +469,7 @@ class CardParser {
       if (existing == null &&
           people.isNotEmpty &&
           (!phoneAvailable &&
+              !emails.containsKey(suggestion.email.trim().toLowerCase()) &&
               (!validTitle || !_possibleName(suggestion.name)))) {
         continue;
       }
@@ -279,23 +493,9 @@ class CardParser {
       }
     }
 
-    // A single contact can have a phone printed elsewhere on the card.
-    final phones = lines
-        .where((line) => !addressRegex.hasMatch(line))
-        .map(_phone)
-        .where((n) => n.isNotEmpty)
-        .toSet();
+    final phones = numbers.toList();
     final phone = phones.isEmpty ? '' : phones.first;
-    if (people.length == 1 &&
-        people.single.phone.isEmpty &&
-        phones.length == 1) {
-      final single = people.single;
-      people[0] = CardPerson(
-        name: single.name,
-        phone: phone,
-        designation: single.designation,
-      );
-    }
+    _prefillMobiles(people, phones);
 
     // Extract website
     final website = websiteRegex.firstMatch(text)?.group(0) ?? '';
@@ -320,7 +520,11 @@ class CardParser {
     }
 
     // Extract address
-    final addressLines = _extractAddress(lines);
+    final addressLines = _extractAddress(
+      rawLines
+          .where((l) => !phoneRegex.hasMatch(l) || addressRegex.hasMatch(l))
+          .toList(),
+    );
 
     final address = addressLines.join(' ');
 
@@ -347,9 +551,20 @@ class CardParser {
       email: email,
     );
 
+    _assignEmails(people, lines, emails, suggestions);
     final first = people.isEmpty ? null : people.first;
     return CardModel(
       people: people,
+      emailOptions: emails.values.toList(),
+      phoneOptions: phones,
+      alternatePhone: people.length <= 1 && phones.length == 2
+          ? phones.firstWhere(
+              (n) =>
+                  CardNumbers.key(n) != CardNumbers.key(first?.phone ?? phone),
+              orElse: () => '',
+            )
+          : '',
+      landline: extracted.fixed.values.firstOrNull ?? '',
       name: first?.name ?? name,
       company:
           legal.isNotEmpty ||
@@ -359,7 +574,7 @@ class CardParser {
           : companyHint,
       designation: first?.designation ?? designation,
       phone: first?.phone ?? phone,
-      email: email,
+      email: first?.email ?? email,
       website: website.isEmpty && source.contains(_key(websiteHint))
           ? websiteHint
           : website,
@@ -466,8 +681,17 @@ class CardParser {
 
     bool collectingAddress = false;
 
-    for (final line in lines) {
-      if (emailRegex.hasMatch(line) ||
+    for (final original in lines) {
+      final line = original
+          .replaceFirst(
+            RegExp(r'\s+[Il]\s+(?=www\.|https?://)', caseSensitive: false),
+            ' ',
+          )
+          .replaceAll(websiteRegex, ' ')
+          .replaceAll(RegExp(r'^[\s|│,;]+|[\s|│,;]+$'), '')
+          .trim();
+      if (line.isEmpty ||
+          emailRegex.hasMatch(line) ||
           websiteRegex.hasMatch(line) ||
           designationRegex.hasMatch(line) ||
           ignoredRegex.hasMatch(line)) {
@@ -540,6 +764,14 @@ class CardParser {
       }
 
       if (companyRegex.hasMatch(line)) {
+        // A complete company title can be followed by an all-caps slogan.
+        if (RegExp(
+              r'\b(?:group|corporation|company|enterprises|industries)$',
+              caseSensitive: false,
+            ).hasMatch(line) &&
+            line.split(' ').length >= 2) {
+          return [line];
+        }
         // Combine uppercase company logo lines
         if (line == line.toUpperCase()) {
           int start = i;

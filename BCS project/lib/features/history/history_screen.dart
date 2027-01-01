@@ -329,6 +329,10 @@ class _ScanTile extends StatelessWidget {
                     for (final field in [
                       person.designation,
                       person.phone,
+                      if (person.alternatePhone.isNotEmpty)
+                        'Second mobile · ${person.alternatePhone}',
+                      if (person.landline.isNotEmpty)
+                        'Landline · ${person.landline}',
                       person.email,
                       if (person.hasSecondaryPerson) ...[
                         person.secondaryName,

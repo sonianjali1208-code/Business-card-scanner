@@ -17,7 +17,7 @@ class ContactsDatabase {
     final databasePath = await getDatabasesPath();
     return openDatabase(
       p.join(databasePath, 'business_contacts.db'),
-      version: 4,
+      version: 6,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE contacts (
@@ -30,6 +30,8 @@ class ContactsDatabase {
             company TEXT NOT NULL DEFAULT '',
             designation TEXT NOT NULL DEFAULT '',
             phone TEXT NOT NULL DEFAULT '',
+            alternatePhone TEXT NOT NULL DEFAULT '',
+            landline TEXT NOT NULL DEFAULT '',
             secondaryName TEXT NOT NULL DEFAULT '',
             secondaryDesignation TEXT NOT NULL DEFAULT '',
             secondaryPhone TEXT NOT NULL DEFAULT '',
@@ -49,6 +51,7 @@ class ContactsDatabase {
         await _createHistory(db);
         await _indexHistory(db);
         await _createProfiles(db);
+        await _createScanLinks(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -82,6 +85,15 @@ class ContactsDatabase {
         }
         if (oldVersion < 4) {
           await _createProfiles(db);
+        }
+        if (oldVersion < 5) await _createScanLinks(db);
+        if (oldVersion < 6) {
+          await db.execute(
+            "ALTER TABLE contacts ADD COLUMN alternatePhone TEXT NOT NULL DEFAULT ''",
+          );
+          await db.execute(
+            "ALTER TABLE contacts ADD COLUMN landline TEXT NOT NULL DEFAULT ''",
+          );
         }
       },
     );
@@ -163,6 +175,22 @@ class ContactsDatabase {
     ''');
   }
 
+  // One contact can now be present in multiple scans after a merge.
+  Future<void> _createScanLinks(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE scan_people (
+        userId TEXT NOT NULL,
+        scanId INTEGER NOT NULL,
+        contactId INTEGER NOT NULL,
+        PRIMARY KEY(userId, scanId, contactId)
+      )
+    ''');
+    await db.execute('''
+      INSERT INTO scan_people (userId, scanId, contactId)
+      SELECT userId, scanId, id FROM contacts WHERE scanId IS NOT NULL
+    ''');
+  }
+
   /// Save one person and return the scan ID to reuse during this review.
   Future<({int contactId, int scanId})> saveScanContact(
     ContactModel contact, {
@@ -186,13 +214,43 @@ class ContactsDatabase {
               'userId': uid,
               'name': contact.priorityName,
               'company': contact.company,
-              'scannedAt': contact.createdAt,
+              'scannedAt': contact.updatedAt,
             })
           : scanId!;
-      final contactId = await txn.insert('contacts', {
-        ...contact.toMap(),
+      final int contactId;
+      if (contact.id == null) {
+        contactId = await txn.insert('contacts', {
+          ...contact.toMap(),
+          'scanId': groupId,
+        });
+      } else {
+        contactId = contact.id!;
+        final count = await txn.update(
+          'contacts',
+          {
+            'deviceContactId': contact.deviceContactId,
+            'name': contact.name,
+            'designation': contact.designation,
+            'company': contact.company,
+            'phone': contact.phone,
+            'alternatePhone': contact.alternatePhone,
+            'landline': contact.landline,
+            'email': contact.email,
+            'website': contact.website,
+            'address': contact.address,
+            'notes': contact.notes,
+            'updatedAt': contact.updatedAt,
+          },
+          where: 'id = ? AND userId = ?',
+          whereArgs: [contactId, uid],
+        );
+        if (count != 1) throw StateError('Merge target missing');
+      }
+      await txn.insert('scan_people', {
+        'userId': uid,
         'scanId': groupId,
-      });
+        'contactId': contactId,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
       if (isNew) {
         await txn.update(
           'scan_history',
@@ -232,11 +290,18 @@ class ContactsDatabase {
 
   Future<int> deleteContact(int id, String userId) async {
     final db = await database;
-    return db.delete(
-      'contacts',
-      where: 'id = ? AND userId = ?',
-      whereArgs: [id, userId],
-    );
+    return db.transaction((txn) async {
+      await txn.delete(
+        'scan_people',
+        where: 'contactId = ? AND userId = ?',
+        whereArgs: [id, userId],
+      );
+      return txn.delete(
+        'contacts',
+        where: 'id = ? AND userId = ?',
+        whereArgs: [id, userId],
+      );
+    });
   }
 
   Future<int> toggleFavourite(int id, String userId, bool isFavourite) async {
@@ -261,11 +326,14 @@ class ContactsDatabase {
         userId = ? AND (
           name LIKE ? OR secondaryName LIKE ? OR company LIKE ? OR
           phone LIKE ? OR secondaryPhone LIKE ? OR email LIKE ? OR
+          alternatePhone LIKE ? OR landline LIKE ? OR
           designation LIKE ? OR secondaryDesignation LIKE ?
         )
       ''',
       whereArgs: [
         userId,
+        search,
+        search,
         search,
         search,
         search,
@@ -291,7 +359,8 @@ class ContactsDatabase {
         SELECT * FROM scan_history WHERE userId = ?
         ORDER BY scannedAt DESC, id DESC LIMIT ?
       ) h
-      LEFT JOIN contacts c ON c.userId = h.userId AND c.scanId = h.id
+      LEFT JOIN scan_people sp ON sp.userId = h.userId AND sp.scanId = h.id
+      LEFT JOIN contacts c ON c.userId = h.userId AND c.id = sp.contactId
       ORDER BY h.scannedAt DESC, h.id DESC, c.id
     ''',
       [userId, limit ?? -1],
@@ -320,6 +389,11 @@ class ContactsDatabase {
       await txn.update(
         'contacts',
         {'scanId': null},
+        where: 'scanId = ? AND userId = ?',
+        whereArgs: [id, userId],
+      );
+      await txn.delete(
+        'scan_people',
         where: 'scanId = ? AND userId = ?',
         whereArgs: [id, userId],
       );
@@ -381,6 +455,8 @@ class ScanEntry {
       c.secondaryName,
       c.company,
       c.phone,
+      c.alternatePhone,
+      c.landline,
       c.secondaryPhone,
       c.email,
     ],

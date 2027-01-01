@@ -7,6 +7,8 @@ class ContactModel {
   final String company;
   final String designation;
   final String phone;
+  final String alternatePhone;
+  final String landline;
   final String secondaryName;
   final String secondaryDesignation;
   final String secondaryPhone;
@@ -30,6 +32,8 @@ class ContactModel {
     this.company = '',
     this.designation = '',
     this.phone = '',
+    this.alternatePhone = '',
+    this.landline = '',
     this.secondaryName = '',
     this.secondaryDesignation = '',
     this.secondaryPhone = '',
@@ -63,6 +67,8 @@ class ContactModel {
       name: secondaryName,
       designation: secondaryDesignation,
       phone: secondaryPhone,
+      alternatePhone: '',
+      landline: '',
       deviceContactId: secondaryDeviceContactId,
     );
   }
@@ -77,6 +83,8 @@ class ContactModel {
       'company': company,
       'designation': designation,
       'phone': phone,
+      'alternatePhone': alternatePhone,
+      'landline': landline,
       'secondaryName': secondaryName,
       'secondaryDesignation': secondaryDesignation,
       'secondaryPhone': secondaryPhone,
@@ -104,6 +112,8 @@ class ContactModel {
       company: map['company']?.toString() ?? '',
       designation: map['designation']?.toString() ?? '',
       phone: map['phone']?.toString() ?? '',
+      alternatePhone: map['alternatePhone']?.toString() ?? '',
+      landline: map['landline']?.toString() ?? '',
       secondaryName: map['secondaryName']?.toString() ?? '',
       secondaryDesignation: map['secondaryDesignation']?.toString() ?? '',
       secondaryPhone: map['secondaryPhone']?.toString() ?? '',
@@ -128,6 +138,8 @@ class ContactModel {
     String? company,
     String? designation,
     String? phone,
+    String? alternatePhone,
+    String? landline,
     String? secondaryName,
     String? secondaryDesignation,
     String? secondaryPhone,
@@ -151,6 +163,8 @@ class ContactModel {
       company: company ?? this.company,
       designation: designation ?? this.designation,
       phone: phone ?? this.phone,
+      alternatePhone: alternatePhone ?? this.alternatePhone,
+      landline: landline ?? this.landline,
       secondaryName: secondaryName ?? this.secondaryName,
       secondaryDesignation: secondaryDesignation ?? this.secondaryDesignation,
       secondaryPhone: secondaryPhone ?? this.secondaryPhone,

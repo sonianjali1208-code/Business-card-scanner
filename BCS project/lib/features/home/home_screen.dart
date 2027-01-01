@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -8,6 +10,7 @@ import '../contacts/contacts_database.dart';
 import '../profile/profile_screen.dart';
 import '../history/history_screen.dart';
 import '../scanner/image_service.dart';
+import '../scanner/card_image_editor.dart';
 import '../scanner/ocr_service.dart';
 import '../scanner/card_parser.dart';
 import '../scanner/review_screen.dart';
@@ -33,6 +36,38 @@ class _HomeScreenState extends State<HomeScreen> {
   final AiCardExtractor aiCardExtractor = AiCardExtractor();
 
   bool isScanning = false;
+  bool checkingGemini = false;
+
+  Future<void> checkGemini() async {
+    if (checkingGemini || isScanning) return;
+    setState(() => checkingGemini = true);
+    String result;
+    try {
+      final ok = await aiCardExtractor.verify();
+      result = ok
+          ? 'Verified. Gemini matched both names and emails on the sample card.'
+          : 'Gemini responded, but the sample names and emails did not match.';
+    } catch (error) {
+      final reason = await AiCardExtractor.verificationFailure(error);
+      result = 'Check failed. $reason. You can still scan locally.';
+    }
+    if (!mounted) return;
+    setState(() => checkingGemini = false);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Gemini check'),
+        content: Text('$result\n\nModel: ${AiCardExtractor.modelName}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
   LocalProfile? _profile;
   int _profileRequest = 0;
 
@@ -163,6 +198,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> scanCard({required bool fromCamera}) async {
     if (isScanning) return;
+    Directory? editDirectory;
+    File? editedFile;
 
     setState(() {
       isScanning = true;
@@ -175,7 +212,25 @@ class _HomeScreenState extends State<HomeScreen> {
 
       if (image == null || !mounted) return;
 
-      final extractedText = await ocrService.extractText(image.path);
+      final edit = await Navigator.push<CardEdit>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CardImageEditor(imagePath: image.path),
+        ),
+      );
+      if (!mounted || edit == null) return;
+
+      // OCR and Review must use the same photo. Only edited copies are temporary.
+      var scanPath = image.path;
+      final bytes = edit.png;
+      if (bytes != null) {
+        editDirectory = await Directory.systemTemp.createTemp('card_scan_');
+        editedFile = File('${editDirectory.path}/card.png');
+        await editedFile.writeAsBytes(bytes, flush: true);
+        scanPath = editedFile.path;
+      }
+      if (!mounted) return;
+      final extractedText = await ocrService.extractText(scanPath);
 
       if (!mounted) return;
 
@@ -185,10 +240,14 @@ class _HomeScreenState extends State<HomeScreen> {
       }
 
       AiCardExtraction? aiResult;
+      String scanStatus;
       try {
         aiResult = await aiCardExtractor.extractFromText(extractedText);
-      } catch (_) {
-        debugPrint('AI extraction unavailable. Using local card parsing.');
+        scanStatus = aiResult.people.isEmpty
+            ? 'Gemini returned no people. Check local results.'
+            : 'Gemini responded · ${aiResult.people.length} detected';
+      } catch (error) {
+        scanStatus = 'Local scan · ${AiCardExtractor.failureReason(error)}';
       }
       if (!mounted) return;
 
@@ -200,6 +259,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 name: person.name,
                 phone: person.phone,
                 designation: person.designation,
+                email: person.email,
               ),
             ) ??
             const <CardPerson>[],
@@ -211,7 +271,11 @@ class _HomeScreenState extends State<HomeScreen> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => ReviewScreen(card: card, imagePath: image.path),
+          builder: (context) => ReviewScreen(
+            card: card,
+            imagePath: scanPath,
+            scanStatus: scanStatus,
+          ),
         ),
       );
     } catch (e) {
@@ -219,6 +283,17 @@ class _HomeScreenState extends State<HomeScreen> {
         showMessage('Unable to scan card. Check permissions and try again.');
       }
     } finally {
+      if (editDirectory != null) {
+        try {
+          if (editedFile != null) {
+            await FileImage(editedFile).evict();
+            if (await editedFile.exists()) await editedFile.delete();
+          }
+          await editDirectory.delete();
+        } on FileSystemException {
+          debugPrint('Could not clear the temporary card image.');
+        }
+      }
       if (mounted) {
         setState(() {
           isScanning = false;
@@ -356,7 +431,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
                 _scanButton(fromCamera: false),
 
-                const SizedBox(height: 30),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: checkingGemini || isScanning
+                        ? null
+                        : checkGemini,
+                    icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                    label: Text(
+                      checkingGemini ? 'Checking Gemini…' : 'Check Gemini',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
 
                 if (isScanning)
                   const Padding(

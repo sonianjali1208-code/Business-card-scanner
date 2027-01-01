@@ -1,7 +1,8 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:country_code_picker/country_code_picker.dart';
+
+import '../../shared/widgets/country_phone_field.dart';
 
 import '../../core/theme/app_colors.dart';
 
@@ -17,89 +18,20 @@ import 'card_parser.dart';
 class ReviewScreen extends StatefulWidget {
   final CardModel card;
   final String imagePath;
+  final String scanStatus;
 
-  const ReviewScreen({super.key, required this.card, required this.imagePath});
+  const ReviewScreen({
+    super.key,
+    required this.card,
+    required this.imagePath,
+    this.scanStatus = '',
+  });
 
   @override
   State<ReviewScreen> createState() => _ReviewScreenState();
 }
 
 class _ReviewScreenState extends State<ReviewScreen> {
-  static const Map<String, String> _isoByCallingCode = {
-    '+1': 'US',
-    '+7': 'RU',
-    '+20': 'EG',
-    '+27': 'ZA',
-    '+30': 'GR',
-    '+31': 'NL',
-    '+32': 'BE',
-    '+33': 'FR',
-    '+34': 'ES',
-    '+36': 'HU',
-    '+39': 'IT',
-    '+40': 'RO',
-    '+41': 'CH',
-    '+43': 'AT',
-    '+44': 'GB',
-    '+45': 'DK',
-    '+46': 'SE',
-    '+47': 'NO',
-    '+48': 'PL',
-    '+49': 'DE',
-    '+51': 'PE',
-    '+52': 'MX',
-    '+54': 'AR',
-    '+55': 'BR',
-    '+56': 'CL',
-    '+57': 'CO',
-    '+60': 'MY',
-    '+61': 'AU',
-    '+62': 'ID',
-    '+63': 'PH',
-    '+64': 'NZ',
-    '+65': 'SG',
-    '+66': 'TH',
-    '+81': 'JP',
-    '+82': 'KR',
-    '+84': 'VN',
-    '+86': 'CN',
-    '+90': 'TR',
-    '+91': 'IN',
-    '+92': 'PK',
-    '+93': 'AF',
-    '+94': 'LK',
-    '+95': 'MM',
-    '+98': 'IR',
-    '+211': 'SS',
-    '+212': 'MA',
-    '+213': 'DZ',
-    '+216': 'TN',
-    '+218': 'LY',
-    '+234': 'NG',
-    '+254': 'KE',
-    '+255': 'TZ',
-    '+256': 'UG',
-    '+260': 'ZM',
-    '+263': 'ZW',
-    '+351': 'PT',
-    '+353': 'IE',
-    '+358': 'FI',
-    '+370': 'LT',
-    '+380': 'UA',
-    '+420': 'CZ',
-    '+421': 'SK',
-    '+880': 'BD',
-    '+960': 'MV',
-    '+966': 'SA',
-    '+968': 'OM',
-    '+971': 'AE',
-    '+972': 'IL',
-    '+973': 'BH',
-    '+974': 'QA',
-    '+975': 'BT',
-    '+977': 'NP',
-  };
-
   late final List<_ReviewPersonFields> peopleFields;
   int selectedIndex = 0;
   _ReviewPersonFields get selected => peopleFields[selectedIndex];
@@ -124,17 +56,15 @@ class _ReviewScreenState extends State<ReviewScreen> {
               name: widget.card.name,
               phone: widget.card.phone,
               designation: widget.card.designation,
+              email: widget.card.email,
             ),
           ];
     peopleFields = detectedPeople
         .map((p) => _ReviewPersonFields(p, widget.card))
         .toList();
-    for (var index = 0; index < peopleFields.length; index++) {
-      updateCountryFromNumber(
-        peopleFields[index].phoneController.text,
-        index,
-        rebuild: false,
-      );
+    if (peopleFields.length == 1 && widget.card.alternatePhone.isNotEmpty) {
+      peopleFields.single.alternateController.load(widget.card.alternatePhone);
+      peopleFields.single.showAlternate = true;
     }
   }
 
@@ -154,64 +84,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  String internationalPhoneNumber(String dialCode, String input) {
-    final value = input.trim();
-    if (value.isEmpty) return '';
-
-    final digits = value.replaceAll(RegExp(r'\D'), '');
-    if (value.startsWith('+')) return '+$digits';
-    if (value.startsWith('00')) return '+${digits.substring(2)}';
-
-    final nationalNumber = digits.startsWith('0')
-        ? digits.substring(1)
-        : digits;
-    final normalizedDialCode = dialCode.startsWith('+')
-        ? dialCode
-        : '+$dialCode';
-    return '$normalizedDialCode$nationalNumber';
-  }
-
-  void updateCountryFromNumber(
-    String input,
-    int personIndex, {
-    bool rebuild = true,
-  }) {
-    final value = input.trim();
-    if (!value.startsWith('+') && !value.startsWith('00')) {
-      if (!rebuild && RegExp(r'^91[6-9]\d{9}$').hasMatch(value)) {
-        peopleFields[personIndex].phoneController.text = value.substring(2);
-      }
-      return;
-    }
-
-    final digits = value.replaceAll(RegExp(r'\D'), '');
-    final internationalDigits = value.startsWith('00')
-        ? digits.substring(2)
-        : digits;
-    final maxPrefixLength = internationalDigits.length < 3
-        ? internationalDigits.length
-        : 3;
-
-    for (var length = maxPrefixLength; length > 0; length--) {
-      final dialCode = '+${internationalDigits.substring(0, length)}';
-      final isoCode = _isoByCallingCode[dialCode];
-      if (isoCode == null) continue;
-
-      final person = peopleFields[personIndex];
-      final localPart = internationalDigits.substring(length);
-      person.countryIso = isoCode;
-      person.dialCode = dialCode;
-      if (!rebuild || localPart.length >= 7) {
-        person.phoneController.value = TextEditingValue(
-          text: localPart,
-          selection: TextSelection.collapsed(offset: localPart.length),
-        );
-      }
-      if (rebuild) setState(() {});
-      return;
-    }
   }
 
   void addPerson() {
@@ -261,15 +133,35 @@ class _ReviewScreenState extends State<ReviewScreen> {
       notify('Correct the email address or clear the field.');
       return null;
     }
-    final input = person.phoneController.text.trim();
-    final phone = internationalPhoneNumber(person.dialCode, input);
-    if (phone.isNotEmpty &&
-        (!RegExp(r'^\+?[\d ().-]+$').hasMatch(input) ||
-            !RegExp(r'^\+[1-9]\d{6,14}$').hasMatch(phone))) {
+    var phone = person.phoneController.international;
+    if (!person.phoneController.valid) {
       notify('Check the phone number for $name.');
       return null;
     }
-    if (phone.isEmpty && email.isEmpty) {
+    var alternate = person.alternateController.international;
+    if (!person.alternateController.valid) {
+      notify('Check the second mobile number.');
+      return null;
+    }
+    if (phone.isEmpty) {
+      phone = alternate;
+      alternate = '';
+    }
+    final landline = person.landlineController.international;
+    if (!person.landlineController.valid) {
+      notify('Check the landline number and area code.');
+      return null;
+    }
+    final keys = [
+      phone,
+      alternate,
+      landline,
+    ].where((n) => n.isNotEmpty).map(service.normalizePhone).toList();
+    if (keys.toSet().length != keys.length) {
+      notify('Use a different number in each field.');
+      return null;
+    }
+    if (phone.isEmpty && landline.isEmpty && email.isEmpty) {
       notify('Add a phone number or an email address for $name.');
       return null;
     }
@@ -280,6 +172,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
       company: person.companyController.text.trim(),
       designation: person.designationController.text.trim(),
       phone: phone,
+      alternatePhone: alternate,
+      landline: landline,
       email: email,
       website: person.websiteController.text.trim(),
       address: person.addressController.text.trim(),
@@ -288,25 +182,114 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
   }
 
-  Future<bool> confirmDuplicate(ContactModel item) async {
+  String _details(ContactModel entry) => [
+    entry.name,
+    entry.designation,
+    entry.company,
+    entry.phone,
+    if (entry.alternatePhone.isNotEmpty) 'Mobile 2 · ${entry.alternatePhone}',
+    if (entry.landline.isNotEmpty) 'Landline · ${entry.landline}',
+    entry.email,
+    entry.website,
+    entry.address,
+  ].where((s) => s.trim().isNotEmpty).join('\n');
+
+  Future<ContactModel?> resolveDuplicate(ContactModel item) async {
     final local = await db.getContacts(item.userId);
-    final phone = service.normalizePhone(item.phone);
-    final email = item.email.toLowerCase();
-    final duplicate = local.any(
-      (contact) =>
-          (phone.isNotEmpty &&
-              (service.normalizePhone(contact.phone) == phone ||
-                  service.normalizePhone(contact.secondaryPhone) == phone)) ||
-          (email.isNotEmpty && contact.email.toLowerCase() == email),
-    );
-    if (!duplicate && !await service.isDuplicate(item)) return true;
-    if (!mounted) return false;
-    final proceed = await showDialog<bool>(
+    final (:matches, :deviceLabels) = await service.duplicates(item, local);
+    if (!mounted || FirebaseAuth.instance.currentUser?.uid != item.userId) {
+      return null;
+    }
+    final number = service.normalizePhone(item.phone);
+    final secondary =
+        number.isNotEmpty &&
+        local.any(
+          (p) =>
+              p.hasSecondaryPerson &&
+              service.normalizePhone(p.secondaryPhone) == number,
+        );
+    if (matches.isEmpty && !secondary) return item;
+    // The original item represents "Save as new". A selected target needs a
+    // second, explicit confirmation so a shared email cannot trigger a merge.
+    final target = await showDialog<ContactModel>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Possible duplicate'),
-        content: Text(
-          'This phone number or email already exists. Save ${item.name} anyway?',
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Scanned\n${_details(item)}'),
+            const Divider(),
+            if (secondary)
+              const Text(
+                'This number also appears under a second person on an older card. That entry will be kept.',
+              ),
+            if (matches.isNotEmpty)
+              const Text('Select an existing contact to preview a merge.'),
+            for (final match in matches)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  match.name.isEmpty ? 'Unnamed contact' : match.name,
+                ),
+                subtitle: Text(
+                  [
+                    if (match.phone.isNotEmpty) match.phone,
+                    if (match.alternatePhone.isNotEmpty) match.alternatePhone,
+                    if (match.landline.isNotEmpty)
+                      'Landline · ${match.landline}',
+                    if (match.email.isNotEmpty) match.email,
+                    if (match.company.isNotEmpty) match.company,
+                    match.id == null
+                        ? 'Phone only'
+                        : match.deviceContactId.isEmpty
+                        ? 'My Contacts only'
+                        : 'My Contacts + phone\n${deviceLabels[match.deviceContactId] ?? ""}',
+                  ].join('\n'),
+                ),
+                trailing: const Icon(
+                  Icons.chevron_right,
+                  color: AppColors.accent,
+                ),
+                onTap: () => Navigator.pop(ctx, match),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, item),
+            child: const Text('Save as new'),
+          ),
+        ],
+      ),
+    );
+    if (target == null || identical(target, item) || !mounted) return target;
+    final preview = service.merged(target, item);
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Merge contact?'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Existing\n${_details(target)}'),
+            const Divider(),
+            Text('After merge in My Contacts\n${_details(preview)}'),
+            const SizedBox(height: 12),
+            Text(
+              target.deviceContactId.isEmpty
+                  ? 'A new phone contact will be created.'
+                  : 'Your phone keeps its existing details and adds new ones.',
+            ),
+            if (preview.notes != target.notes)
+              const Text('Previous values will be kept in Notes.'),
+          ],
         ),
         actions: [
           TextButton(
@@ -315,12 +298,12 @@ class _ReviewScreenState extends State<ReviewScreen> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Save anyway'),
+            child: const Text('Merge'),
           ),
         ],
       ),
     );
-    return proceed == true;
+    return approved == true ? target : null;
   }
 
   Future<void> save(bool connect) async {
@@ -348,9 +331,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
           return;
         }
         if (!mounted || !sameUser()) return;
-        if (!await confirmDuplicate(item) || !mounted || !sameUser()) return;
-        final ids = await service.saveToDevice(item);
-        person.pending = item.copyWith(deviceContactId: ids.primaryId);
+        final target = await resolveDuplicate(item);
+        if (target == null || !mounted || !sameUser()) return;
+        if (identical(target, item)) {
+          final ids = await service.saveToDevice(item);
+          person.pending = item.copyWith(deviceContactId: ids.primaryId);
+        } else {
+          person.pending = await service.mergeOnDevice(target, item);
+        }
       }
       if (!sameUser()) {
         notify('Saved on your phone. Sign back in to finish the app save.');
@@ -366,6 +354,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
       person.saved = saved;
       person.pending = null;
       if (!mounted || !sameUser()) return;
+      person.emailController.text = saved.email;
+      person.nameController.text = saved.name;
+      person.phoneController.load(saved.phone);
+      person.alternateController.load(saved.alternatePhone);
+      person.showAlternate = saved.alternatePhone.isNotEmpty;
+      person.landlineController.load(saved.landline);
+      person.companyController.text = saved.company;
+      person.designationController.text = saved.designation;
+      person.websiteController.text = saved.website;
+      person.addressController.text = saved.address;
       if (connect) {
         await openConnection(saved);
       } else {
@@ -418,136 +416,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
     );
   }
 
-  // Use the same Material library as the rest of Review Contact. The
-  // country package supplies data and flags, not the tap target or dialog.
-  static final _countries = codes.map(CountryCode.fromJson).toList();
-
-  Widget _flag(CountryCode country) => Image.asset(
-    country.flagUri!,
-    package: 'country_code_picker',
-    width: 28,
-    errorBuilder: (_, _, _) => const Icon(Icons.public, size: 24),
-  );
-
-  Future<void> _pickCountry(_ReviewPersonFields person) async {
-    if (locked) return;
-    FocusScope.of(context).unfocus();
-    const favorites = ['IN', 'US', 'GB'];
-    final countries = [
-      for (final iso in favorites) CountryCode.fromCountryCode(iso),
-      ..._countries.where((c) => !favorites.contains(c.code)),
-    ];
-    var query = '';
-    final choice = await showModalBottomSheet<CountryCode>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: AppColors.surface,
-      builder: (sheet) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
-        child: FractionallySizedBox(
-          heightFactor: 0.85,
-          child: StatefulBuilder(
-            builder: (context, refresh) {
-              final visible = countries.where((c) {
-                final terms =
-                    '${c.name} ${c.code} ${c.dialCode} ${c.code == 'IN' ? 'India' : ''}';
-                return terms.toLowerCase().contains(query);
-              }).toList();
-              return Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: TextField(
-                      decoration: const InputDecoration(
-                        prefixIcon: Icon(Icons.search),
-                        hintText: 'Search country or dial code',
-                      ),
-                      onChanged: (value) => refresh(() {
-                        query = value.trim().toLowerCase();
-                      }),
-                    ),
-                  ),
-                  Expanded(
-                    child: visible.isEmpty
-                        ? const Center(child: Text('No matching countries'))
-                        : ListView.builder(
-                            keyboardDismissBehavior:
-                                ScrollViewKeyboardDismissBehavior.onDrag,
-                            itemCount: visible.length,
-                            itemBuilder: (context, index) {
-                              final country = visible[index];
-                              return ListTile(
-                                leading: _flag(country),
-                                title: Text(
-                                  country.code == 'IN'
-                                      ? 'India'
-                                      : country.name ?? country.code!,
-                                ),
-                                trailing: Text(country.dialCode!),
-                                selected: country.code == person.countryIso,
-                                onTap: () => Navigator.pop(sheet, country),
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-    );
-    if (!mounted || choice == null || locked || person != selected) return;
-    setState(() {
-      person.countryIso = choice.code!;
-      person.dialCode = choice.dialCode!;
-    });
-  }
-
-  Widget buildPhoneField(int personIndex) {
-    final person = peopleFields[personIndex];
-    final country = CountryCode.tryFromCountryCode(person.countryIso);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: TextField(
-        controller: person.phoneController,
-        readOnly: locked,
-        keyboardType: TextInputType.phone,
-        onChanged: (value) => updateCountryFromNumber(value, personIndex),
-        decoration: InputDecoration(
-          labelText: 'Contact Number',
-          floatingLabelBehavior: FloatingLabelBehavior.always,
-          prefixIcon: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: locked ? null : () => _pickCountry(person),
-              borderRadius: BorderRadius.circular(12),
-              child: Padding(
-                padding: const EdgeInsets.only(left: 14, right: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (country != null) ...[
-                      _flag(country),
-                      const SizedBox(width: 8),
-                    ],
-                    Text(
-                      person.dialCode,
-                      semanticsLabel: 'Country code ${person.dialCode}',
-                      style: Theme.of(context).textTheme.bodyLarge
-                          ?.copyWith(color: AppColors.textPrimary),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget buildPersonEditor(int index) {
     final person = peopleFields[index];
     final displayName = person.nameController.text.trim();
@@ -588,9 +456,98 @@ class _ReviewScreenState extends State<ReviewScreen> {
             textCapitalization: TextCapitalization.words,
             onChanged: () => setState(() {}),
           ),
-          buildPhoneField(index),
+          CountryPhoneField(
+            number: person.phoneController,
+            readOnly: locked,
+            label: person.showAlternate ? 'Primary mobile' : 'Mobile number',
+          ),
+          if (!locked &&
+              (person.showAlternate ||
+                  widget.card.phoneOptions.length > 1 ||
+                  (person.phoneController.text.isEmpty &&
+                      widget.card.phoneOptions.isNotEmpty)))
+            PopupMenuButton<String>(
+              tooltip: 'Choose primary mobile',
+              onSelected: (number) {
+                if (locked || selected != person) return;
+                if (number == person.phoneController.international) return;
+                setState(() {
+                  if (person.showAlternate &&
+                      number == person.alternateController.international) {
+                    final oldPrimary = person.phoneController;
+                    person.phoneController = person.alternateController;
+                    person.alternateController = oldPrimary;
+                  } else {
+                    person.phoneController.load(number);
+                  }
+                });
+              },
+              itemBuilder: (_) {
+                final current = person.phoneController.international;
+                final choices = <String, String>{};
+                for (final number in [
+                  current,
+                  person.alternateController.international,
+                  if (!person.showAlternate ||
+                      widget.card.phoneOptions.length > 2 ||
+                      peopleFields.length > 1)
+                    ...widget.card.phoneOptions,
+                ]) {
+                  final key = service.normalizePhone(number);
+                  if (key.isNotEmpty) choices.putIfAbsent(key, () => number);
+                }
+                return [
+                  for (final entry in choices.entries)
+                    CheckedPopupMenuItem<String>(
+                      checked: entry.key == service.normalizePhone(current),
+                      value: entry.value,
+                      child: Text(entry.value),
+                    ),
+                  if (choices.isEmpty)
+                    const PopupMenuItem<String>(
+                      enabled: false,
+                      child: Text('Enter a mobile number'),
+                    ),
+                ];
+              },
+              child: const Padding(
+                padding: EdgeInsets.only(bottom: 14),
+                child: Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'Choose primary mobile',
+                        style: TextStyle(color: AppColors.accent),
+                      ),
+                    ),
+                    Icon(Icons.arrow_drop_down, color: AppColors.accent),
+                  ],
+                ),
+              ),
+            ),
+          if (person.showAlternate)
+            CountryPhoneField(
+              number: person.alternateController,
+              readOnly: locked,
+              label: 'Second mobile',
+            )
+          else if (!locked)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => setState(() => person.showAlternate = true),
+                icon: const Icon(Icons.add),
+                label: const Text('Add second mobile'),
+              ),
+            ),
+          CountryPhoneField(
+            number: person.landlineController,
+            readOnly: locked,
+            label: 'Landline (with area code)',
+          ),
           buildField(
             label: 'Designation',
+            maxLines: 2,
             icon: Icons.work_outline,
             controller: person.designationController,
             textCapitalization: TextCapitalization.words,
@@ -654,6 +611,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       color: AppColors.textPrimary,
                     ),
                   ),
+                  if (widget.scanStatus.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        widget.scanStatus,
+                        style: const TextStyle(color: AppColors.textSecondary),
+                      ),
+                    ),
                   const SizedBox(height: 22),
                   Container(
                     padding: const EdgeInsets.all(18),
@@ -715,18 +680,54 @@ class _ReviewScreenState extends State<ReviewScreen> {
                         ),
                         buildField(
                           label: 'Company',
+                          maxLines: 2,
                           icon: Icons.business_outlined,
                           controller: person.companyController,
                           textCapitalization: TextCapitalization.words,
                         ),
                         if (invalidEmail.isNotEmpty &&
-                            widget.card.email.isEmpty &&
+                            person.emailController.text.isEmpty &&
                             person.saved == null)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 14),
                             child: Text(
                               'Check the printed email “$invalidEmail”. Enter a corrected address or leave it blank to save by phone.',
                               style: const TextStyle(color: AppColors.accent),
+                            ),
+                          ),
+                        if (!locked &&
+                            widget.card.emailOptions.isNotEmpty &&
+                            (peopleFields.length > 1 ||
+                                widget.card.emailOptions.length > 1))
+                          PopupMenuButton<String>(
+                            tooltip: 'Choose a scanned email',
+                            onSelected: (value) => setState(
+                              () => person.emailController.text = value,
+                            ),
+                            itemBuilder: (_) => [
+                              for (final email in widget.card.emailOptions)
+                                PopupMenuItem(value: email, child: Text(email)),
+                              const PopupMenuItem(
+                                value: '',
+                                child: Text('Clear email'),
+                              ),
+                            ],
+                            child: const Padding(
+                              padding: EdgeInsets.only(bottom: 14, top: 4),
+                              child: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      'Choose a scanned email',
+                                      style: TextStyle(color: AppColors.accent),
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.arrow_drop_down,
+                                    color: AppColors.accent,
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         buildField(
@@ -866,10 +867,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
 class _ReviewPersonFields {
   _ReviewPersonFields(CardPerson person, CardModel card)
     : nameController = TextEditingController(text: person.name),
-      phoneController = TextEditingController(text: person.phone),
+      phoneController = DialNumber(person.phone),
+      landlineController = DialNumber(card.landline),
       designationController = TextEditingController(text: person.designation),
       companyController = TextEditingController(text: card.company),
-      emailController = TextEditingController(text: card.email),
+      emailController = TextEditingController(text: person.email),
       websiteController = TextEditingController(text: card.website),
       addressController = TextEditingController(text: card.address);
 
@@ -886,14 +888,17 @@ class _ReviewPersonFields {
   final TextEditingController websiteController;
   final TextEditingController addressController;
   final TextEditingController nameController;
-  final TextEditingController phoneController;
+  DialNumber phoneController;
+  DialNumber alternateController = DialNumber();
+  final DialNumber landlineController;
+  bool showAlternate = false;
   final TextEditingController designationController;
-  String countryIso = 'IN';
-  String dialCode = '+91';
 
   void dispose() {
     nameController.dispose();
     phoneController.dispose();
+    alternateController.dispose();
+    landlineController.dispose();
     designationController.dispose();
     companyController.dispose();
     emailController.dispose();
